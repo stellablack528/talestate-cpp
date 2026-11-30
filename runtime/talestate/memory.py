@@ -105,16 +105,54 @@ class MemoryStore:
                 "known": deepcopy(seed.get("initial_memories", [])), "observations": [], "expression": "neutral",
                 "knowledge_version": 2, "settings": {}, "setting_decisions": [],
                 "notes": [], "plans": [], "daily_state": {}, "daily_log": [], "task_openings": [],
+                "player_impression": {"score": 0, "evidence": []},
             }
         self.initial_records = deepcopy(self.records)
 
     def observe(self, engine, events, player_input):
         for npc_id, memory in self.records.items():
-            for event in witnessed_events(engine, npc_id, events, memory["observations"]):
+            observed = witnessed_events(engine, npc_id, events, memory["observations"])
+            rated_quests = {event["quest"] for event in observed if event["type"] == "quest_feedback"}
+            for event in observed:
                 if event["type"] == "dialogue" and event["npc"] == npc_id:
                     memory["expression"] = event.get("expression", "neutral")
                 else:
                     memory["observations"].append(deepcopy(event))
+                if event["type"] == "quest_feedback" and event["trust_change"]:
+                    self.change_impression(npc_id, event["trust_change"], event["event_id"],
+                                           "亲历的委托反馈：" + engine.quests[event["quest"]]["title"])
+                if event["type"] == "quest_completed" and event["quest"] not in rated_quests:
+                    self.change_impression(npc_id, 1, event["event_id"],
+                                           "亲眼确认玩家完成：" + engine.quests[event["quest"]]["title"])
+
+    def change_impression(self, npc_id, amount, event_id, reason, quote_key=None):
+        impression = self.records[npc_id]["player_impression"]
+        evidence = impression["evidence"]
+        if any(row["event_id"] == event_id or (quote_key and row.get("quote_key") == quote_key) for row in evidence):
+            return
+        impression["score"] = max(-100, min(100, impression["score"] + amount))
+        row = {"event_id": event_id, "reason": reason, "change": amount}
+        if quote_key:
+            row["quote_key"] = quote_key
+        evidence.append(row)
+
+    def record_conversation_impression(self, npc_id, proposal, player_input, event_id):
+        if not isinstance(proposal, Mapping):
+            return
+        reaction, quote, reason = (proposal.get(key) for key in ("reaction", "quote", "reason"))
+        if reaction not in ("warm", "wary") or not all(isinstance(s, str) and s.strip() for s in (quote, reason)):
+            return
+        if not player_input.strip() or quote.strip() not in player_input:
+            return
+        quote_key = "".join(char for char in quote.casefold() if char.isalnum())
+        if quote_key:
+            self.change_impression(npc_id, 1 if reaction == "warm" else -1, event_id, reason.strip()[:160], quote_key)
+
+    def impression_context(self, npc_id):
+        impression = self.records[npc_id]["player_impression"]
+        score = impression["score"]
+        return {"stance": "友善" if score > 0 else "谨慎" if score < 0 else "尚在了解",
+                "recent_reasons": [row["reason"] for row in impression["evidence"][-4:]]}
 
     def context(self, npc_id, question=""):
         memory = self.records[npc_id]
@@ -125,6 +163,7 @@ class MemoryStore:
         chosen_plans = relevant_plans[:12] + [row for row in plans if row["status"] != "planned"][-4:]
         return {"npc_id": npc_id, "profile": memory["profile"], "initial_memories": memory["known"],
                 "voice": memory["voice"],
+                "player_impression": self.impression_context(npc_id),
                 "settings": deepcopy(memory.get("settings", {})),
                 "notes": select_notes(memory.get("notes", []), question),
                 "plans": [{**row, "text": row["text"][:400], **({"result": row["result"][:440]} if "result" in row else {})}
@@ -178,7 +217,7 @@ class MemoryStore:
             saved["observations"] = [e for e in saved.get("observations", []) if e["type"] != "dialogue"]
             for decision in saved.get("setting_decisions", []):
                 decision.pop("player_input", None)
-            for key in ("voice", "notes", "plans", "daily_state", "daily_log", "task_openings"):
+            for key in ("voice", "notes", "plans", "daily_state", "daily_log", "task_openings", "player_impression"):
                 saved.setdefault(key, deepcopy(seed.get(key, {} if key == "daily_state" else [])))
             if saved.get("knowledge_version") != 2:
                 # Old broadcasts are not retained as character knowledge.

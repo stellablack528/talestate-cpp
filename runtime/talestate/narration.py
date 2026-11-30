@@ -56,9 +56,7 @@ def render_event(engine, event):
                     "breached": {"strict": "对你未守约很不满", "balanced": "听完后有些失望",
                                  "patient": "接受你的说明，但暂时有所顾虑"}[event["style"]]}
         detail = reaction[event["result"]]
-        change = event["trust_change"]
-        trust = f" 信任 {change:+d}。" if change else ""
-        return f"「{title}」：{name}{detail}。{trust}"
+        return f"「{title}」：{name}{detail}。"
     if kind == "waited":
         return "在家消磨了一段时间，天色渐暗。" if event.get("until_evening") else "休息了一小时。"
     if kind == "slept":
@@ -66,6 +64,8 @@ def render_event(engine, event):
     if kind == "night_updates_skipped":
         return "昨晚有些见闻没能整理，今天的旅程已开始。"
     if kind == "attribute_changed":
+        if event["attribute"] == "quest_trust":
+            return ""
         labels = {"coins": "金币", "health": "生命", "stamina": "体力"}
         attribute = labels.get(event["attribute"], event["attribute"])
         amount = event["amount"]
@@ -111,4 +111,5 @@ def presentation(engine, events):
              "text": render_event(engine, event), "npc_id": event.get("npc") if event["type"] != "quest_feedback" else None,
              "expression": event.get("expression", "neutral"), "voice": event.get("voice")}
             for event in events if event["type"] not in ("item_created", "survey_offered") and
+            not (event["type"] == "attribute_changed" and event["attribute"] == "quest_trust") and
             (event["type"] != "moved" or event["entity"] == engine.player)]

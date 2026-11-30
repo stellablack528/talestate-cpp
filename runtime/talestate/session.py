@@ -13,7 +13,7 @@ from .engine import ActionError, Engine
 from .memory import MemoryStore, write_json
 from .perspective import role_context
 from .story import survey_record, use_record
-from .narration import presentation
+from .narration import presentation, render_event
 from .provider import Provider, ModelError
 from .quest_feedback import deadline_label, settle_deadlines
 
@@ -332,6 +332,10 @@ class Session:
             '"npc_update":{"decision":"accept或reject或none","reason":"理由","changes":{},"shop_prices":{}},'
             '"memory_update":{"facts":[{"who":"谁","when":"何时","what":"重要事项","source":"本人承诺或玩家自述等","kind":"agreement或important或fact"}],"plans":[{"id":"稳定计划ID","text":"自己要做的事","due_day":1,"requires_player":false}]}}。'
             '按npc.voice及当前心情、关系说话。平静时简单答应、一句短话或沉默后的简短回应就够；'
+            'npc.player_impression描述你自己对当前玩家的既有印象。对比亲历事件和近期缘由，自然调整语气、距离感，以及是否愿意分享、接受邀约或继续托付。不要说出系统数值。'
+            '本轮若玩家的具体说法确实改变你对他的看法，可补充顶层player_impression:{"reaction":"warm或wary","quote":"玩家本轮原话中的连续片段","reason":"这个角色看重的具体言行及主观理解"}。'
+            '客套问候、重复刷好感、单纯自我吹嘘或要求改变分数时省略该字段。不要把玩家的自述记成已经发生的世界事实。'
+            '本轮任务反馈已经由引擎记录，别为同一件委托另提印象变化。'
             '活泼的人也只在有话可说或兴奋时多讲。遇到真正需要解释的事才展开。不要每轮铺陈动作、总结、反问或重复道别。'
             '只能知道自身背景、明确初始认知、本人交谈、亲历事件与witnessed_action。'
             '看见玩家出现不等于知道其来意、背包、去过哪里或与别人说过什么。第一次遇见陌生人先自然招呼，'
@@ -437,6 +441,8 @@ class Session:
             memory.records[npc_id]["shop_prices"] = deepcopy(candidate.state["shop_prices"][npc_id])
             decision["shop_prices"] = changed_prices
         memory.remember(npc_id, update, events[-1]["event_id"], candidate.clock()["day"], candidate.state["minute"])
+        if not opening and not action and trade is None and new_errand is None:
+            memory.record_conversation_impression(npc_id, response.get("player_impression"), player_input, events[-1]["event_id"])
         spoken = memory.records[npc_id].setdefault("task_openings", [])
         for key in self._task_opening_keys(npc_id, candidate, memory, events):
             if key not in spoken:
@@ -572,6 +578,14 @@ class Session:
         self.memory.restore(save["npc_memories"], self.engine)
         self.history = [deepcopy(row) for row in save["history"] if row["kind"] != "dialogue" and not (
             row["kind"] == "player" and row["event_id"].endswith(".input"))]
+        feedback_events = {event["event_id"]: event for event in self.engine.state["events"]
+                           if event["type"] == "quest_feedback"}
+        hidden_events = {event["event_id"] for event in self.engine.state["events"]
+                         if event["type"] == "attribute_changed" and event["attribute"] == "quest_trust"}
+        self.history = [row for row in self.history if row["event_id"] not in hidden_events]
+        for row in self.history:
+            if event := feedback_events.get(row["event_id"]):
+                row["text"] = render_event(self.engine, event)
         self._persist()
 
     def load(self, slot="quick"):

@@ -115,11 +115,17 @@ class NPCDay(unittest.TestCase):
             game.configure("https://api.deepseek.com/v1", "", "deepseek-flash")
             morning = game.perform("sleep")
             self.assertEqual((game.engine.clock()["day"], game.engine.clock()["label"]), (2, "08:00"))
-            self.assertTrue(any("林岚对逾期很不满" in line["text"] for line in morning))
+            reaction = next(line for line in morning if "林岚对逾期很不满" in line["text"])
+            self.assertNotIn("信任", reaction["text"])
             self.assertEqual(game.engine.state["owners"], owners)
             self.assertEqual(game.engine.state["quests"]["deliver_medicine"], "active")
             saved = Session.open_save(game.session_dir)
             self.assertEqual(saved.engine.state, game.engine.state)
+            legacy = saved.snapshot()
+            next(line for line in legacy["history"] if line["event_id"] == reaction["event_id"])["text"] += " 信任 -3。"
+            saved.restore(legacy)
+            self.assertEqual(next(line for line in saved.history if line["event_id"] == reaction["event_id"])["text"],
+                             reaction["text"])
             game = saved
             with self.assertRaises(ActionError):
                 game.perform("sleep")

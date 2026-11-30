@@ -29,6 +29,8 @@
 
 玩家属性 `honor` 默认 0，结算范围为 -100 到 100。完成动态委托或兑现交付加 1，擅自转卖或消耗受托物品减 3。引擎根据实际事件结算，并随存档保留。世界可以用既有的属性前置条件读取 `honor`，NPC 的个人信任仍根据自己的见闻结算。
 
+每位 NPC 单独在存档记住玩家给自己留下的印象。本人亲历的任务反馈，以及引用了玩家本轮原话的主观对话判断，可以改变印象。好感和信任用于后台判断，玩家通过角色的语气、反应和行动体会关系变化。
+
 调查效果使用 `{op:investigate, entity, location, clue}`，玩家须在指定地点，产生 clue_found。人物决定使用 `{op:npc_decision, npc, decision}`。动作必须将该人物设为 target 并启用 ai_interaction。运行时只在该人物明确返回 decision_outcome=accept 后提交决定。
 
 签发证明、介绍信等任务凭证时，先在 `items` 定义名称和内容，设置 `owner: null`、`category: quest`。签发动作以签发人为目标，启用 `ai_interaction`，含 `{op: item_unissued, item}` 前置条件以及同一 NPC 的 `npc_decision` 和 `{op: issue_item, item, npc}` 效果。NPC 确认同意后，运行时一次记录制作与交付事件，物品归入玩家背包。正式交验使用 `owned_by` 和指定接收人的 `transfer`，后续行动可匹配该动作产生的 `delivered` 证据。凭证通过这些动作流转。
