@@ -20,6 +20,7 @@ class RoleModel:
         self.contexts = []
         self.action = None
         self.update = {"decision": "none"}
+        self.impression = None
 
     def json_reply(self, instructions, context):
         self.contexts.append(deepcopy(context))
@@ -27,7 +28,8 @@ class RoleModel:
             return {"summary": "当日记录已结算。", "activity": "开始新一天的生活。"}
         if "actions" in context:
             return {"action_id": self.action, "npc_id": context.get("selected_npc")}
-        return {"text": "测试角色自由回复", "expression": "neutral", "activity": "正在忙手头的事。", "npc_update": self.update}
+        return {"text": "测试角色自由回复", "expression": "neutral", "activity": "正在忙手头的事。",
+                "npc_update": self.update, "player_impression": self.impression}
 
 
 class NPCPerspective(unittest.TestCase):
@@ -108,6 +110,37 @@ class NPCPerspective(unittest.TestCase):
         self.assertEqual(knowledge_text({"text": "正常字典"}), "正常字典")
         self.assertEqual(knowledge_text(UserDict(text="映射对象")), "映射对象")
         self.assertEqual(knowledge_text("旧文本"), "旧文本")
+
+    def test_subjective_impression_is_private_and_persistent(self):
+        with tempfile.TemporaryDirectory() as data:
+            game, model = Session(WORLD, data), RoleModel()
+            game.provider = model
+            game.perform("travel.village")
+            opening = game.snapshot()
+            self.assertEqual(game.memory.impression_context("baker")["stance"], "尚在了解")
+
+            model.impression = {"reaction": "warm", "quote": "不用为了我赶工", "reason": "玩家愿意等我把手头的活做完"}
+            game.take_turn("不用为了我赶工！", npc_id="baker")
+            game.take_turn("不用为了我赶工。", npc_id="baker")
+            self.assertEqual(game.memory.records["baker"]["player_impression"]["score"], 1)
+            model.impression = {"reaction": "wary", "quote": "我才不守约", "reason": "玩家说不打算守约"}
+            game.take_turn("早上好", npc_id="villager")
+            self.assertEqual(game.memory.impression_context("villager")["recent_reasons"], [])
+            game.take_turn("我才不守约。", npc_id="villager")
+            self.assertEqual(game.memory.impression_context("villager")["stance"], "谨慎")
+
+            game = Session.open_save(game.session_dir)
+            game.provider = model
+            model.impression = None
+            game.take_turn("昨天之后你怎么看我？", npc_id="baker")
+            view = model.contexts[-1]["npc"]["player_impression"]
+            self.assertEqual(view["stance"], "友善")
+            self.assertEqual(len(view["recent_reasons"]), 1)
+            self.assertNotIn("不打算守约", json.dumps(model.contexts[-1], ensure_ascii=False))
+            for record in opening["npc_memories"].values():
+                record.pop("player_impression")
+            game.restore(opening)
+            self.assertEqual(game.memory.impression_context("baker")["stance"], "尚在了解")
 
 
 if __name__ == "__main__":
