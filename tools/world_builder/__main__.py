@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from urllib.error import URLError
 
-from .builder import BuilderError, compile, export, generate, merge_region, preview, read_json, validate, write_json
+from .builder import BuilderError, compile, export, generate, import_world, merge_region, preview, read_json, validate, write_json
 
 
 def main() -> int:
@@ -22,6 +22,9 @@ def main() -> int:
     gen.add_argument("--naming-reference", type=Path, action="append", default=[], help="UTF-8 naming reference text; repeat for multiple documents")
     gen.add_argument("--revision", type=int, default=1)
     gen.add_argument("--timeout", type=float, default=120)
+    imp = commands.add_parser("import-world", help="Open an existing world directory or world.json as an editable draft")
+    imp.add_argument("world", type=Path)
+    imp.add_argument("--out", type=Path, required=True)
     comp = commands.add_parser("compile", help="Compile an edited draft without model access")
     comp.add_argument("draft", type=Path)
     comp.add_argument("--out", type=Path, required=True)
@@ -56,6 +59,9 @@ def main() -> int:
                                   naming_references="\n\n".join(p.read_text(encoding="utf-8-sig") for p in args.naming_reference))
             write_json(args.out, result)
             print(json.dumps({"draft": str(args.out), "generation": result["generation"]}, ensure_ascii=False))
+        elif args.command == "import-world":
+            write_json(args.out, import_world(args.world))
+            print(json.dumps({"draft": str(args.out)}, ensure_ascii=False))
         elif args.command == "compile":
             result = compile(read_json(args.draft))
             write_json(args.out, result)

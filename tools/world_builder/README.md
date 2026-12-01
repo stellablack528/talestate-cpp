@@ -10,18 +10,20 @@ python -m tools.world_builder.ui
 
 窗口可导入 UTF-8 文本/Markdown、直接填写原文，设置兼容 API 地址（含 `/v1`）、Key、模型和生成用世界 ID；也可点击「预览示例」无需 Key 使用。模型请求放在后台线程，结果与错误回到主线程显示。Key 仅在内存中，不写配置、草案或导出文件。
 
-生成后在「可编辑 draft JSON」页修改内容，可打开/保存草案，点击「检查草案」或「编译并导出」。导出目标取草案 `definition.world_id`，固定为本项目根目录的 `worlds/<id>/`；上方世界 ID 输入框仅用于下一次生成。离线示例默认使用 `lighthouse-preview`，避免误覆盖已有 `lighthouse`。
+在「可编辑 draft JSON」页修改内容，可打开或保存草案，点击「检查草案」或「编译并导出」。用「打开草案或世界包」选择已有世界的 `world.json`，可以继续编辑地点、规则和 NPC 初始记忆。导出目标取草案 `definition.world_id`。已有同名本地世界时，写回 `userdata/local-worlds/<id>/`。其他世界导出到 `worlds/<id>/`。上方世界 ID 输入框用于下一次生成。离线示例默认使用 `lighthouse-preview`，避免覆盖已有 `lighthouse`。
 
 导出已有目录前必须确认：覆盖 `world.json` 和本次 NPC 初始文件，保留 `media/` 及其他未涉及文件。已有背景、音乐、立绘文件不会被清理；但新 `world.json` 的 `background/bgm/portrait` 等引用仍以当前草案为准，需要保留时请在草案中保留这些字段。生成器不复制已有媒体、不修改玩家实际记忆或存档。
 
 当前目录职责：`tools/world_builder/` 为生成器与创作窗口，`runtime/talestate/` 为统一 Python 运行时，`clients/renpy/` 为展示前端，根 `worlds/` 为世界模板；旧 C++/Qt 已归档至 `旧内容/原C++与Qt项目/`。窗口不启动运行时、前端或打包任务。
 
-每局独立数据由运行时放入 `userdata/saves/<save_id>/`，本局世界与媒体在其 `world/` 子目录，实际进度不写回根模板。创作器仍导出根 `worlds/<id>/`，不直接修改已有存档。灯塔背景与立绘的稳定 ID、视觉 brief 和存档媒体交接约定见 [MEDIA-BRIEF.md](MEDIA-BRIEF.md)。
+每局独立数据由运行时放入 `userdata/saves/<save_id>/`，本局世界与媒体在其 `world/` 子目录。实际进度不写回世界模板，创作器导出的新版模板供新局使用。灯塔背景与立绘的稳定 ID、视觉 brief 和存档媒体交接约定见 [MEDIA-BRIEF.md](MEDIA-BRIEF.md)。
 
 ## 无 Key 预览、编辑与导出
 
 ```powershell
 python -m tools.world_builder generate --preview --out tools/world_builder/work/draft.json
+# 也可以从已导出的世界继续编辑
+python -m tools.world_builder import-world worlds/lighthouse --out tools/world_builder/work/draft.json
 # 用文本编辑器修改 draft.json 的 definition / npc_seeds / requirements
 python -m tools.world_builder compile tools/world_builder/work/draft.json --out tools/world_builder/work/bundle.json
 python -m tools.world_builder validate tools/world_builder/work/bundle.json

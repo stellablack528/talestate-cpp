@@ -1,5 +1,5 @@
 """Engine-independent world authoring tools (Python standard library only)."""
 
-from .builder import compile, export, generate, merge_region, validate
+from .builder import compile, export, generate, import_world, merge_region, validate
 
-__all__ = ["generate", "compile", "validate", "export", "merge_region"]
+__all__ = ["generate", "import_world", "compile", "validate", "export", "merge_region"]

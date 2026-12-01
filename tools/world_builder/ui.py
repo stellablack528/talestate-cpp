@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from .builder import DEFAULT_MODEL, MEDIEVAL_NAME_REFERENCE, ROOT, compile, export, generate, preview, read_json, write_json
+from .builder import DRAFT_FORMAT, FORMAT, DEFAULT_MODEL, MEDIEVAL_NAME_REFERENCE, ROOT, compile, export, generate, import_world, preview, read_json, write_json
 
 
 class WorldBuilderWindow(ttk.Frame):
@@ -49,7 +49,7 @@ class WorldBuilderWindow(ttk.Frame):
             ("导入 UTF-8 设定", self.import_sources),
             ("预览示例", self.load_example),
             ("调用模型生成", self.generate_draft),
-            ("打开草案", self.open_draft),
+            ("打开草案或世界包", self.open_draft),
             ("保存草案", self.save_draft),
         ):
             self._button(toolbar, text, command)
@@ -139,12 +139,14 @@ class WorldBuilderWindow(ttk.Frame):
         self.status.set("已载入离线示例，默认导出到 worlds/lighthouse-preview；不会覆盖共享灯塔。")
 
     def open_draft(self):
-        path = filedialog.askopenfilename(parent=self.winfo_toplevel(), title="打开草案", filetypes=[("JSON", "*.json")])
+        path = filedialog.askopenfilename(parent=self.winfo_toplevel(), title="打开草案或 world.json", filetypes=[("JSON", "*.json")])
         if not path or not self._may_replace_draft():
             return
         value = read_json(path)
-        if not isinstance(value, dict) or value.get("format") != "world-builder-draft/v1":
-            raise ValueError("请选择 world-builder-draft/v1 草案，而非导出的 world.json。")
+        if isinstance(value, dict) and value.get("format") == FORMAT:
+            value = import_world(path)
+        if not isinstance(value, dict) or value.get("format") != DRAFT_FORMAT:
+            raise ValueError("请选择可编辑草案或世界包里的 world.json。")
         self._show_draft(value)
         self.source.delete("1.0", "end")
         self.source.insert("1.0", "\n\n".join(s["text"] for s in value.get("sources", [])))
@@ -220,7 +222,8 @@ class WorldBuilderWindow(ttk.Frame):
         bundle = compile(self._read_draft())
         # Export uses the ID in the edited JSON, never an unrelated settings value.
         world_id = bundle["definition"]["world_id"]
-        target = ROOT / "worlds" / world_id
+        private_world = ROOT / "userdata" / "local-worlds" / world_id
+        target = private_world if (private_world / "world.json").is_file() else ROOT / "worlds" / world_id
         if target.exists() and not messagebox.askyesno(
             "确认覆盖已有世界",
             f"目标：{target}\n\n将覆盖 world.json 和本次导出的 NPC 初始文件。\n"

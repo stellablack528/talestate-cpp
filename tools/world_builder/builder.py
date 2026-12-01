@@ -479,6 +479,31 @@ def validate(definition: dict, *, use_runtime: bool = True) -> list[dict]:
     return content.validate_world(definition)
 
 
+def import_world(path: str | Path) -> dict:
+    """Open an exported world and its initial NPC seeds as an editable draft."""
+    path = Path(path)
+    if path.is_dir():
+        path /= "world.json"
+    definition = read_json(path)
+    if not isinstance(definition, dict) or definition.get("format") != FORMAT:
+        raise ValueError("请选择 world-definition/v1 的 world.json。")
+    root = path.parent.resolve()
+    seeds = {}
+    for entity in definition.get("entities", []):
+        if entity.get("kind") != "npc":
+            continue
+        npc_id = entity["id"]
+        if entity.get("memory_file"):
+            seed_path = (root / entity["memory_file"]).resolve()
+            if not seed_path.is_relative_to(root):
+                raise ValueError(f"NPC {npc_id} 的初始记忆文件必须位于世界包内。")
+            seeds[npc_id] = read_json(seed_path)
+        else:
+            seeds[npc_id] = {"npc_id": npc_id, "profile": entity.get("profile", ""), "initial_memories": []}
+    return {"format": DRAFT_FORMAT, "definition": definition, "npc_seeds": seeds,
+            "sources": [], "requirements": [], "generation": {"mode": "imported-world", "usage": {}}}
+
+
 def compile(draft: dict, *, use_runtime: bool = True) -> dict:
     """Compile edited authoring data; never call a model or execute generated code."""
     if draft.get("format") != DRAFT_FORMAT:
