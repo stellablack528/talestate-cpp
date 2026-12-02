@@ -10,18 +10,20 @@ python -m tools.world_builder.ui
 
 窗口可导入 UTF-8 文本/Markdown、直接填写原文，设置兼容 API 地址（含 `/v1`）、Key、模型和生成用世界 ID；也可点击「预览示例」无需 Key 使用。模型请求放在后台线程，结果与错误回到主线程显示。Key 仅在内存中，不写配置、草案或导出文件。
 
-生成后在「可编辑 draft JSON」页修改内容，可打开/保存草案，点击「检查草案」或「编译并导出」。导出目标取草案 `definition.world_id`，固定为本项目根目录的 `worlds/<id>/`；上方世界 ID 输入框仅用于下一次生成。离线示例默认使用 `lighthouse-preview`，避免误覆盖已有 `lighthouse`。
+在「可编辑 draft JSON」页修改内容，可打开或保存草案，点击「检查草案」或「编译并导出」。用「打开草案或世界包」选择已有世界的 `world.json`，可以继续编辑地点、规则和 NPC 初始记忆。导出目标取草案 `definition.world_id`。已有同名本地世界时，写回 `userdata/local-worlds/<id>/`。其他世界导出到 `worlds/<id>/`。上方世界 ID 输入框用于下一次生成。离线示例默认使用 `lighthouse-preview`，避免覆盖已有 `lighthouse`。
 
 导出已有目录前必须确认：覆盖 `world.json` 和本次 NPC 初始文件，保留 `media/` 及其他未涉及文件。已有背景、音乐、立绘文件不会被清理；但新 `world.json` 的 `background/bgm/portrait` 等引用仍以当前草案为准，需要保留时请在草案中保留这些字段。生成器不复制已有媒体、不修改玩家实际记忆或存档。
 
 当前目录职责：`tools/world_builder/` 为生成器与创作窗口，`runtime/talestate/` 为统一 Python 运行时，`clients/renpy/` 为展示前端，根 `worlds/` 为世界模板；旧 C++/Qt 已归档至 `旧内容/原C++与Qt项目/`。窗口不启动运行时、前端或打包任务。
 
-每局独立数据由运行时放入 `userdata/saves/<save_id>/`，本局世界与媒体在其 `world/` 子目录，实际进度不写回根模板。创作器仍导出根 `worlds/<id>/`，不直接修改已有存档。灯塔背景与立绘的稳定 ID、视觉 brief 和存档媒体交接约定见 [MEDIA-BRIEF.md](MEDIA-BRIEF.md)。
+每局独立数据由运行时放入 `userdata/saves/<save_id>/`，本局世界与媒体在其 `world/` 子目录。实际进度不写回世界模板，创作器导出的新版模板供新局使用。灯塔背景与立绘的稳定 ID、视觉 brief 和存档媒体交接约定见 [MEDIA-BRIEF.md](MEDIA-BRIEF.md)。
 
 ## 无 Key 预览、编辑与导出
 
 ```powershell
 python -m tools.world_builder generate --preview --out tools/world_builder/work/draft.json
+# 也可以从已导出的世界继续编辑
+python -m tools.world_builder import-world worlds/lighthouse --out tools/world_builder/work/draft.json
 # 用文本编辑器修改 draft.json 的 definition / npc_seeds / requirements
 python -m tools.world_builder compile tools/world_builder/work/draft.json --out tools/world_builder/work/bundle.json
 python -m tools.world_builder validate tools/world_builder/work/bundle.json
@@ -41,7 +43,7 @@ python -m tools.world_builder generate --source your-world.md --world-id my-worl
 
 支持重复 `--source` 导入多个 UTF-8 文本/Markdown 文件；也可用 `--base-url`、`--model`、`--revision`、`--timeout`。Key 只从环境传入，不写入草案。无认证本地兼容服务可不设 Key。服务须支持 `/chat/completions` 和 `response_format: json_object`；失败直接报告，不自动切服务或反复付费请求。
 
-所有原文直接参与一次模型生成，不用压缩摘要代替规则来源。生成前另存 `.sources.json`，成功后草案保留原文、需求映射、模型 token 用量。Ctrl+C 停止；已有草案可以继续编辑、编译、导出，不再调用模型。中断在模型请求期间时不能恢复远端推理，重跑生成会产生新请求。很长文档受服务上下文限制，本轮不实现分段编排和自动重试。
+模型直接读取原文。生成前另存 `.sources.json`，成功后草案保留原文、需求映射和模型 token 用量。生成结果校验失败时，创作器会带上具体字段和原因请求一次修正。Ctrl+C 可以停止等待。已有草案可以离线编辑、编译和导出。长文档的可用长度取决于服务的上下文限制。
 
 ## Python 接口
 
@@ -70,6 +72,22 @@ NPC 种子包含 npc_id/profile/initial_memories，编译时为每个 NPC 绑定
 所有 NPC 的 entity.profile 与 NPC 种子 profile/initial_memories 仅放人物经历和开局亲自获知的事实。`entity.author_notes` 是作者指导字符串，存放未来剧情、规则门槛和知情限制，**不能传给角色模型**。种子仍只有 npc_id/profile/initial_memories；不可把整份 entity 或全局任务/状态/玩家背包当作 NPC 知识。人物只能通过自有物品、亲历事件和直接交谈更新认知，私聊不自动互通。生成器提示已明确这一区分；是否实际隔离由运行时组装模型上下文负责。
 
 ## 当前样例与扩展字段
+
+### 角色属性与交通
+
+创作者可在设定里给出属性和数值，也可以在草案的 `scenario.character_stats` 中填写 `id`、`label`、`min`、`max`、`default` 与可选的 `editable`。有角色创建的世界会让玩家填写标为可编辑的属性，空白项使用职业建议值或世界默认值。生成器会根据原设定补足缺失项。超出声明范围的初始值会被拒绝。
+
+道路默认支持步行。额外方式由 `map.travel_modes` 定义，各路段在 `modes` 中填写该方式的 `minutes` 和 `cost`。需要车辆的方式设置 `vehicle: true`，并用 `vehicle_start` 声明停车点。
+
+### 序章
+
+新世界默认在 `scenario.prologue` 写一段纯旁白，包含 `title`、`text` 和 `narration_only: true`。旁白交代地点、玩家身份和眼前的情境，读完即可自由行动。已有交互序章仍可使用 `actions` 引用 2 到 4 个后端行动，旧存档按原世界版本和序章进度继续。
+
+角色属性由世界包的 `scenario.character_stats` 决定。可加 `description` 说明属性在该世界的用途，玩家留空时采用职业建议或世界默认值。显式填写空数组可关闭旧版默认属性面板。
+
+场景行动的公开前置条件可以填写 `blocked_hint`，说明当下缺少什么，以及可先做哪一步。该行动须有单独的玩家所在地 `at` 条件。如果还欠别的、未公开的条件，这条行动也会继续隐藏。
+
+导出会列出缺图的地点，以及缺失的 `maps.region`。相近地点可以引用同一张背景图，也可在 `backgrounds.default` 指定世界共用背景。地图道路是双向的，每对端点只写一条。行程预览按开放道路、交通方式、车辆位置和钱包计算。
 
 ### 霍格沃兹《缺刻之夜》
 
@@ -118,4 +136,6 @@ encounters 可增加 element 和 sprite，后者引用素材负责人提供的�
 }
 ```
 
-固定名字按 NPC ID 核对。`script` 可设成 `han`、`latin` 或 `any`。启用命名规则后，编译会检查文字体系、固定名字、重名和禁用名单。文化与时代风格由模型根据作者设定判断。命令行可传 `--npc-naming 规则.json` 和 `--naming-reference 参考.md`。
+留空时，创作器会识别常见的西方中世纪、欧美校园设定。也可以手动设置 `{"profile":"western_medieval"}`（法兰克／诺曼风格）或 `{"profile":"western_modern"}`（美国英语常用名）。两套名单分别取自 Wyrdbound RNG 和 Faker，生成时在本地读取。[姓名数据来源及许可](NAME-DATA-LICENSES.md)
+
+创作者可以用 `allowed_names` 自定义名单，或用 `fixed_names` 按角色 ID 指定译名、其他文化背景的角色姓名。`script` 支持 `han`、`latin` 与 `any`。`forbidden_names` 可以列出禁用名。生成与导出都会核对规则，模型第一次提交不合规时会收到一次修正机会。命令行可传 `--npc-naming 规则.json` 和 `--naming-reference 参考.md`。

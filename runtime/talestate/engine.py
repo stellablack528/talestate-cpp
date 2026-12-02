@@ -23,6 +23,8 @@ class Engine:
         self.base_quests = {row["id"]: row for row in definition["quests"]}
         self.player = next(row["id"] for row in definition["entities"] if row["kind"] == "player")
         self.map = TravelMap(definition.get("map", {}))
+        self.prologue = definition.get("scenario", {}).get("prologue", [])
+        self.prologue_actions = {key for scene in self.prologue for key in scene.get("actions", [])}
         self.state = {
             "turn": 0, "minute": 0, "sequence": 0,
             "entities": {key: {"location": row["location"], "attributes": deepcopy(row.get("attributes", {}))}
@@ -32,9 +34,21 @@ class Engine:
             "events": [], "encountered_npcs": [],
         }
         self._discover(self.state)
+        map_data = definition.get("map", {})
+        if "vehicle_start" in map_data:
+            self.state["vehicle_location"] = map_data["vehicle_start"]
+        scenario = definition.get("scenario", {})
+        self.character_stats = scenario.get("character_stats", [])
         attributes = self.state["entities"][self.player]["attributes"]
-        for key, value in {"health": 100, "max_health": 100, "attack": 5, "defense": 5,
-                           "mana": 50, "max_mana": 50, "magic_attack": 8, "honor": 0}.items():
+        for row in self.character_stats:
+            attributes.setdefault(row["id"], row["default"])
+        legacy_stats = "character_stats" not in scenario and scenario.get("show_stats", True)
+        defaults = {"health": 100, "max_health": 100, "honor": 0}
+        if legacy_stats or definition.get("encounters") or any(row.get("slot") for row in self.base_items.values()):
+            defaults.update(attack=5, defense=5)
+        if legacy_stats or definition.get("spells"):
+            defaults.update(mana=50, max_mana=50, magic_attack=8)
+        for key, value in defaults.items():
             attributes.setdefault(key, value)
         from .combat import reset_enemies
         reset_enemies(self, self.state, 1)
@@ -50,7 +64,16 @@ class Engine:
         return {**self.base_quests, **self.state.get("generated_quests", {})}
 
     def name(self, entity):
+        if entity == self.player and "player_character" in self.state:
+            return self.state["player_character"]["name"]
         return self.entities.get(entity, self.items.get(entity, self.locations.get(entity, {}))).get("name", entity)
+
+    def character_pending(self):
+        return bool(self.world.get("scenario", {}).get("character_creation") and "player_character" not in self.state)
+
+    def prologue_scene(self):
+        step = self.state.get("prologue_step", len(self.prologue))
+        return self.prologue[step] if 0 <= step < len(self.prologue) else None
 
     def location_description(self, location, state=None):
         row = self.locations[location]
@@ -60,27 +83,23 @@ class Engine:
         return row.get("description", "")
 
     def condition(self, rule, state=None):
-        state = self.state if state is None else state
-        op = rule["op"]
-        if op == "at":
-            return state["entities"][rule["entity"]]["location"] == rule["location"]
-        if op == "owned_by":
-            return state["owners"].get(rule["item"]) == rule["entity"]
-        if op == "item_unissued":
-            return rule["item"] not in state["owners"]
-        if op == "quest_status":
-            return state["quests"][rule["quest"]] == rule["value"]
-        if op == "attribute":
-            value = state["entities"][rule["entity"]]["attributes"].get(rule["attribute"], 0)
-            target = rule["value"]
-            comparison = rule.get("compare", "eq")
-            return {"eq": value == target, "gte": value >= target, "lte": value <= target}[comparison]
-        if op == "day":
-            day = (self.world.get("clock", {}).get("start_minute", 480) + state["minute"]) // 1440 + 1
-            return day >= rule["value"]
-        if op == "evidence":
-            return any(matches(event, rule["match"]) for event in state["events"])
-        return False
+        from .constraints import condition_met
+        return condition_met(self.world, self.state if state is None else state, rule)
+
+    def started(self):
+        action = self.world.get("scenario", {}).get("begin_action")
+        return not action or any(event.get("action") == action for event in self.state["events"])
+
+    def ended(self):
+        attribute = self.world.get("scenario", {}).get("ending_attribute")
+        return bool(attribute and self.state["entities"][self.player]["attributes"].get(attribute, 0))
+
+    def open_routes(self):
+        return [route for route in self.map.routes
+                if all(self.condition(rule) for rule in route.get("conditions", []))]
+
+    def curfew(self):
+        return bool(self.world.get("clock") and self.world["clock"].get("curfew", True))
 
     def clock(self):
         settings = self.world.get("clock", {})
@@ -92,19 +111,33 @@ class Engine:
         at_home = self.state["entities"][self.player]["location"] == home
         return {"day": absolute // 1440 + 1, "label": f"{minute // 60:02d}:{minute % 60:02d}",
                 "day_fraction": minute / 1440, "night": night, "home": home,
-                "at_home": at_home,
+                "at_home": at_home, "curfew": self.curfew(),
                 "return_minutes": self.map.minutes(self.map.distance(
-                    self.state["entities"][self.player]["location"], home))
+                    self.state["entities"][self.player]["location"], home, self.open_routes()))
                     if home and self.map.routes else 0}
 
     def available_actions(self):
         from .combat import actions as combat_actions
+        if self.ended() or self.character_pending():
+            return []
         if self.state.get("combat"):
             return combat_actions(self)
         from .magic import lessons
         actions = [action for action in self.actions.values()
                 if action["actor"] == self.player and
                 all(self.condition(rule) for rule in action.get("preconditions", []))]
+        if not self.started():
+            begin = self.world["scenario"]["begin_action"]
+            return [action for action in actions if action["id"] == begin]
+        scene = self.prologue_scene()
+        if scene:
+            available = {action["id"]: action for action in actions}
+            narration = scene.get("narration_only", False)
+            return [available[key] for key in scene.get("actions", []) if key in available] + [
+                {"id": "prologue.continue", "name": "继续", "intent": "continue", "actor": self.player,
+                 "target": self.state["entities"][self.player]["location"], "duration_minutes": 0 if narration else 1,
+                 "effects": [{"op": "prologue_continue", **({"narration": scene["text"]} if narration else {})}]}]
+        actions = [action for action in actions if action["id"] not in self.prologue_actions]
         actions.extend(visit_actions(self))
         present = self.present_npcs()
         location = self.state["entities"][self.player]["location"]
@@ -147,22 +180,45 @@ class Engine:
                 "item": item, "description": f"将{self.name(item)}交给{self.name(recipient)}。",
                 "duration_minutes": 5, "effects": effects})
         clock = self.clock()
-        for destination, distance in self.map.neighbors(location):
-            if clock["night"] and self.world.get("clock"):
-                if self.map.distance(destination, clock["home"]) >= self.map.distance(location, clock["home"]):
+        routes = self.open_routes()
+        for route in routes:
+            endpoints = (route["from"], route["to"])
+            if location not in endpoints:
+                continue
+            destination = endpoints[1] if endpoints[0] == location else endpoints[0]
+            if clock["night"] and self.curfew():
+                if self.map.distance(destination, clock["home"], routes) >= self.map.distance(location, clock["home"], routes):
                     continue
-            actions.append({"id": "travel." + destination, "name": "前往" + self.name(destination),
-                            "intent": "move", "actor": self.player, "target": destination,
-                            "distance_km": distance, "duration_minutes": self.map.minutes(distance),
-                            "effects": [{"op": "move", "entity": self.player, "location": destination}]})
+            for mode, trip in self.map.options(route).items():
+                method = self.map.modes[mode]
+                if method.get("vehicle") and self.state.get("vehicle_location") != location:
+                    continue
+                cost = trip.get("cost", 0)
+                if cost > self.state["entities"][self.player]["attributes"].get("coins", 0):
+                    continue
+                effects = [{"op": "move", "entity": self.player, "location": destination, "travel_mode": mode}]
+                if cost:
+                    effects.append({"op": "add_attribute", "entity": self.player, "attribute": "coins", "amount": -cost})
+                actions.append({"id": "travel." + (destination if mode == "walk" else mode + "." + destination),
+                                "name": ("前往" if mode == "walk" else method["label"] + "前往") + self.name(destination),
+                                "intent": "move", "actor": self.player, "target": destination,
+                                "travel_mode": mode, "travel_cost": cost,
+                                "distance_km": route["distance_km"], "duration_minutes": trip["minutes"],
+                                "effects": effects})
         if self.world.get("clock"):
-            if clock["night"]:
+            if clock["night"] and self.curfew():
                 actions = [a for a in actions if a["intent"] == "move" and all(
                     self.map.distance(effect["location"], clock["home"]) < self.map.distance(location, clock["home"])
                     for effect in a.get("effects", []) if effect["op"] == "move")]
                 if clock["at_home"]:
                     actions = [{"id": "sleep", "name": "睡到明早", "intent": "sleep", "actor": self.player,
                                 "duration_minutes": 0, "effects": [{"op": "sleep"}]}]
+            elif clock["night"]:
+                actions.append({"id": "wait", "name": "等一小时", "intent": "wait", "actor": self.player,
+                                "duration_minutes": 60, "effects": [{"op": "wait", "minutes": 60}]})
+                if clock["at_home"]:
+                    actions.append({"id": "sleep", "name": "睡到明早", "intent": "sleep", "actor": self.player,
+                                    "duration_minutes": 0, "effects": [{"op": "sleep"}]})
             else:
                 actions.append({"id": "wait", "name": "休息一小时", "intent": "wait", "actor": self.player,
                                 "duration_minutes": 60, "effects": [{"op": "wait", "minutes": 60}]})
@@ -174,9 +230,9 @@ class Engine:
         return actions + combat_actions(self)
 
     def present_npcs(self):
-        if self.state.get("combat"):
+        if not self.started() or self.ended() or self.state.get("combat"):
             return []
-        if self.world.get("clock") and self.clock()["night"]:
+        if self.curfew() and self.clock()["night"]:
             return []
         location = self.state["entities"][self.player]["location"]
         return [key for key, npc in self.entities.items() if npc["kind"] == "npc"
@@ -195,8 +251,12 @@ class Engine:
             entity = effect["entity"]
             old = state["entities"][entity]["location"]
             state["entities"][entity]["location"] = effect["location"]
+            mode = effect.get("travel_mode") if action.startswith("travel.") else None
+            if mode and self.map.modes[mode].get("vehicle"):
+                state["vehicle_location"] = effect["location"]
             self._event(state, events, "moved", entity=entity, from_location=old,
-                        to_location=effect["location"], action=action)
+                        to_location=effect["location"], action=action,
+                        **({"travel_mode": mode} if mode and mode != "walk" else {}))
         elif op == "transfer":
             item, source, destination = effect["item"], effect["from"], effect["to"]
             if state["owners"].get(item) != source:
@@ -236,6 +296,10 @@ class Engine:
                 raise ActionError("须在现场调查。")
             proof = {"entity": entity, "location": location, "clue": effect["clue"], "action": action,
                      "title": effect.get("title", self.actions[action].get("name", effect["clue"]))}
+            if effect.get("finding"):
+                proof["finding"] = effect["finding"]
+            if effect.get("npc") in self.present_npcs():
+                proof["npc"] = effect["npc"]
             self._event(state, events, "clue_found", **proof)
         elif op == "npc_decision":
             npc = effect["npc"]
@@ -284,6 +348,9 @@ class Engine:
             row["status"] = "attended"
             self._event(state, events, "appointment_attended", visit=key, npc=row["npc"],
                         location=row["location"], title=row["title"], action=action)
+        elif op == "prologue_continue":
+            self._event(state, events, "prologue_continued", action=action,
+                        **({"narration": effect["narration"]} if "narration" in effect else {}))
         elif op == "wait":
             self._event(state, events, "waited", action=action, minutes=effect.get("minutes", 60),
                         until_evening=effect.get("until_evening", False))
@@ -298,15 +365,21 @@ class Engine:
             reset_enemies(self, state, wake // 1440 + 1)
             attributes = state["entities"][self.player]["attributes"]
             attributes["health"] = attributes.get("max_health", 100)
-            attributes["mana"] = attributes.get("max_mana", 50)
+            if "mana" in attributes:
+                attributes["mana"] = attributes.get("max_mana", 50)
             self._event(state, events, "slept", day=wake // 1440 + 1,
                         wake_time=f"{start // 60:02d}:{start % 60:02d}", action=action)
         else:
             raise ActionError("未实现的效果：" + str(op))
 
-    def execute(self, action_id, *, accept_npc_decision=False):
+    def execute(self, action_id, *, accept_npc_decision=False, risk_confirmed=False):
         if not action_id:
             return []
+        if self.character_pending():
+            raise ActionError("请先创建角色。")
+        scene = self.prologue_scene() if self.started() else None
+        if scene and action_id != "prologue.continue" and action_id not in scene.get("actions", []):
+            raise ActionError("请先完成序章。")
         if action_id.startswith("learn."):
             from .magic import learn
             _, teacher, spell_id = action_id.split(".", 2)
@@ -317,6 +390,8 @@ class Engine:
         action = next((a for a in self.available_actions() if a["id"] == action_id), None)
         if action is None or action["actor"] != self.player:
             raise ActionError("当前没有这个玩家行动。")
+        if action.get("risk_warning") and not risk_confirmed:
+            raise ActionError("危险行动需要明确确认。")
         if not all(self.condition(rule) for rule in action.get("preconditions", [])):
             raise ActionError("当前地点、物品归属或任务进度不满足行动条件。")
         if not accept_npc_decision and any(e["op"] == "npc_decision" for e in action.get("effects", [])):
@@ -329,6 +404,8 @@ class Engine:
         self._complete_quests(candidate, events)
         if not events:
             return []
+        if scene:
+            candidate["prologue_step"] += 1
         candidate["turn"] += 1
         candidate["events"].extend(events)
         self._discover(candidate)

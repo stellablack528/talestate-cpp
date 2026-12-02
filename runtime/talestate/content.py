@@ -38,6 +38,11 @@ def validate_world(world):
         error("/entities", "首版世界需要一个玩家实体")
     if "npc_naming" in world:
         validate_npc_names(world["npc_naming"], tables["entities"], error)
+    scenario = world.get("scenario", {})
+    setup = scenario.get("character_creation", {}) if isinstance(scenario, dict) else {}
+    professions = setup.get("professions", []) if isinstance(setup, dict) else []
+    tables["professions"] = {row["id"]: row for row in professions
+                             if isinstance(row, dict) and isinstance(row.get("id"), str)} if isinstance(professions, list) else {}
     for entity in tables["entities"].values():
         if entity.get("location") not in tables["locations"]:
             error("/entities/" + entity["id"], "实体所在地点不存在")
@@ -74,7 +79,15 @@ def validate_world(world):
             error(path, "动作执行者不存在")
         if not isinstance(action.get("duration_minutes", 0), int) or action.get("duration_minutes", 0) < 0:
             error(path, "动作耗时需要非负整数")
-        for condition in action.get("preconditions", []):
+        preconditions = action.get("preconditions", [])
+        for index, condition in enumerate(preconditions):
+            if "blocked_hint" in condition and (
+                not isinstance(condition["blocked_hint"], str) or not condition["blocked_hint"].strip()
+                or action.get("ai_interaction") or tables["entities"].get(action.get("actor"), {}).get("kind") != "player"
+                or not any(rule.get("op") == "at" and rule.get("entity") == action.get("actor")
+                           and "blocked_hint" not in rule for rule in preconditions)
+            ):
+                error(f"{path}/preconditions/{index}/blocked_hint", "阻碍说明需要公开文本，仅用于有地点条件的玩家场景行动")
             _check_operation(condition, tables, path, error, condition=True)
         for effect in action.get("effects", []):
             _check_operation(effect, tables, path, error)
@@ -120,15 +133,25 @@ def validate_world(world):
                 error("/quests/" + quest["id"], "物品签发只能用于需要 NPC 同意的动作")
     map_data = world.get("map")
     if map_data:
+        validate_transport(map_data, tables, error)
         route_errors = len(errors)
         size = map_data.get("size_km", {})
         if any(not isinstance(size.get(key), (int, float)) or size[key] <= 0 for key in ("width", "height")):
             error("/map/size_km", "地图宽高需要正数公里")
         if not isinstance(map_data.get("walking_speed_kmh", 4), (int, float)) or map_data.get("walking_speed_kmh", 4) <= 0:
             error("/map/walking_speed_kmh", "步行速度需要正数")
-        for route in map_data.get("routes", []):
+        edges = set()
+        for index, route in enumerate(map_data.get("routes", [])):
+            route_path = f"/map/routes/{index}"
+            for rule in route.get("conditions", []):
+                _check_operation(rule, tables, route_path + "/conditions", error, condition=True)
             if route.get("from") not in tables["locations"] or route.get("to") not in tables["locations"]:
-                error("/map/routes", "道路端点必须是已有地点")
+                error(route_path, "道路端点必须是已有地点")
+            else:
+                edge = frozenset((route["from"], route["to"]))
+                if len(edge) != 2 or edge in edges:
+                    error(route_path, "道路已经双向通行，请移除重复道路或连接自身的道路")
+                edges.add(edge)
             if not isinstance(route.get("distance_km"), (int, float)) or route["distance_km"] <= 0:
                 error("/map/routes", "道路距离需要正数公里")
         if len(errors) == route_errors:
@@ -136,6 +159,42 @@ def validate_world(world):
             start = next(iter(tables["locations"]), None)
             if any(travel.distance(start, key) == float("inf") for key in tables["locations"]):
                 error("/map/routes", "地点之间需要有连通的道路")
+    if not isinstance(scenario, dict):
+        error("/scenario", "剧本配置需要对象")
+    elif scenario.get("begin_action") and scenario["begin_action"] not in tables["actions"]:
+        error("/scenario/begin_action", "开场行动需要引用已声明的动作")
+    elif "character_creation" in scenario:
+        path = "/scenario/character_creation"
+        if not scenario.get("begin_action"):
+            error("/scenario/begin_action", "角色创建需要开场行动")
+        if not isinstance(professions, list) or not professions:
+            error(path + "/professions", "角色创建需要可选专业列表")
+        else:
+            ids = set()
+            for index, entry in enumerate(professions):
+                field = f"{path}/professions/{index}"
+                if not isinstance(entry, dict):
+                    error(field, "专业需要对象")
+                    continue
+                key, label = entry.get("id"), entry.get("label")
+                if not isinstance(key, str) or not key or key in ids:
+                    error(field + "/id", "专业需要唯一 ID")
+                else:
+                    ids.add(key)
+                if not isinstance(label, str) or not 1 <= len(label.strip()) <= 24:
+                    error(field + "/label", "专业名称需要 1 到 24 个字符")
+                if any(not isinstance(entry.get(key, ""), str) for key in ("opening", "unit")) or type(entry.get("custom", False)) is not bool:
+                    error(field, "专业开场和所属部门需要文本，自定义标记需要布尔值")
+            known_by = setup.get("known_by", [])
+            if not isinstance(known_by, list) or any(not isinstance(key, str) or
+                    tables["entities"].get(key, {}).get("kind") != "npc" for key in known_by):
+                error(path + "/known_by", "已知玩家身份的人物需要引用已有 NPC")
+    if isinstance(scenario, dict) and "prologue" in scenario:
+        validate_prologue(scenario, tables, error)
+    if isinstance(scenario, dict) and "character_stats" in scenario:
+        starting_attributes = next((entity.get("attributes", {}) for entity in tables["entities"].values()
+                                    if entity.get("kind") == "player"), {})
+        validate_character_stats(scenario["character_stats"], tables["professions"], starting_attributes, error)
     clock = world.get("clock")
     if clock:
         if clock.get("home") not in tables["locations"] or not map_data:
@@ -178,17 +237,23 @@ def validate_npc_names(policy, entities, error):
         error(path, "命名规则需要是对象。")
         return
     fixed, blocked = policy.get("fixed_names", {}), policy.get("forbidden_names", [])
+    allowed = policy.get("allowed_names")
     script = policy.get("script", "any")
     if (not isinstance(policy.get("style", ""), str) or script not in ("any", "han", "latin")
             or not isinstance(fixed, dict) or not isinstance(blocked, list)
             or not all(isinstance(value, str) and value.strip() for value in [*fixed.values(), *blocked])):
         error(path, "需要命名说明、有效文字体系、固定名称表和禁用名称列表。")
         return
+    if "allowed_names" in policy and (not isinstance(allowed, list) or not allowed
+            or not all(isinstance(value, str) and value.strip() for value in allowed)):
+        error(path + "/allowed_names", "候选名称须为非空的名称列表。")
+        return
     npcs = {key: entity for key, entity in entities.items() if entity.get("kind") == "npc"}
     for key in fixed.keys() - npcs.keys():
         error(path + "/fixed_names/" + key, "指定名称对应的 NPC 缺失。")
     seen = set()
     blocked = {word.strip().casefold() for word in blocked}
+    candidates = set(allowed or [])
     for key, npc in npcs.items():
         label = npc.get("name")
         field = "/entities/" + key + "/name"
@@ -200,6 +265,8 @@ def validate_npc_names(policy, entities, error):
             error(field, "NPC 名称重复或出现在禁用名单中。")
         if key in fixed and label != fixed[key]:
             error(field, f"作者指定的名称为「{fixed[key]}」。")
+        elif key not in fixed and candidates and label not in candidates:
+            error(field, f"「{label}」不在本世界允许的 NPC 候选姓名中。")
         letters = [unicode_name(char, "") for char in label if char.isalpha()]
         prefix = {"han": "CJK ", "latin": "LATIN "}.get(script)
         if prefix and (not letters or any(not letter.startswith(prefix) for letter in letters)):
@@ -207,9 +274,100 @@ def validate_npc_names(policy, entities, error):
         seen.add(normalized)
 
 
+def validate_character_stats(rows, professions, starting_attributes, error):
+    path = "/scenario/character_stats"
+    if not isinstance(rows, list):
+        error(path, "角色属性需要列表")
+        return
+    by_id = {}
+    for index, row in enumerate(rows):
+        field = f"{path}/{index}"
+        if (not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]
+                or row["id"] in by_id or not isinstance(row.get("label"), str) or not row["label"].strip()
+                or not isinstance(row.get("description", ""), str)
+                or any(type(row.get(key)) is not int for key in ("min", "max", "default"))
+                or not 0 <= row["min"] <= row["default"] <= row["max"] <= 99999
+                or type(row.get("editable", False)) is not bool):
+            error(field, "属性需要唯一 ID、名称和有效的整数范围及默认值")
+            continue
+        by_id[row["id"]] = row
+        if row["id"] in starting_attributes:
+            value = starting_attributes[row["id"]]
+            if type(value) is not int or not row["min"] <= value <= row["max"]:
+                error(field, "世界包填写的初始值超出该属性范围")
+    for profession, entry in professions.items():
+        values = entry.get("stats", {})
+        if not isinstance(values, dict) or any(
+                key not in by_id or type(value) is not int or not by_id[key]["min"] <= value <= by_id[key]["max"]
+                for key, value in values.items()):
+            error("/scenario/character_creation/professions/" + profession + "/stats", "职业建议值需要引用有效属性及范围")
+
+
+def validate_transport(data, tables, error):
+    modes = data.get("travel_modes", {})
+    if not isinstance(modes, dict) or "walk" in modes:
+        error("/map/travel_modes", "额外交通方式需要使用新 ID")
+        return
+    for key, row in modes.items():
+        if (not key or "." in key or not isinstance(row, dict)
+                or not isinstance(row.get("label"), str) or not row["label"].strip()
+                or type(row.get("vehicle", False)) is not bool):
+            error("/map/travel_modes/" + key, "交通方式需要名称及有效车辆设置")
+    if ("vehicle_start" in data or any(isinstance(row, dict) and row.get("vehicle") for row in modes.values())) and (
+            data.get("vehicle_start") not in tables["locations"]):
+        error("/map/vehicle_start", "车辆初始位置必须是已有地点")
+    for index, route in enumerate(data.get("routes", [])):
+        trips = route.get("modes", {})
+        if not isinstance(trips, dict) or any(
+                key not in modes or not isinstance(trip, dict)
+                or type(trip.get("minutes")) is not int or trip["minutes"] <= 0
+                or type(trip.get("cost", 0)) is not int or trip.get("cost", 0) < 0
+                for key, trip in trips.items()):
+            error(f"/map/routes/{index}/modes", "路段交通需指定有效方式、正整数分钟及非负费用")
+
+
+def validate_prologue(scenario, tables, error):
+    scenes = scenario["prologue"]
+    if not isinstance(scenes, list) or not scenes:
+        error("/scenario/prologue", "序章需要至少一幕")
+        return
+    seen = set()
+    for index, scene in enumerate(scenes):
+        path = f"/scenario/prologue/{index}"
+        if not isinstance(scene, dict) or any(not isinstance(scene.get(key), str) or not scene[key].strip()
+                                              for key in ("title", "text")):
+            error(path, "每幕需要标题和剧情正文")
+            continue
+        choices = scene.get("actions")
+        narrator = scene.get("narration_only", False)
+        if type(narrator) is not bool:
+            error(path + "/narration_only", "纯旁白标记需要布尔值")
+            continue
+        if narrator:
+            if choices not in (None, []):
+                error(path + "/actions", "纯旁白序章不能包含行动")
+            continue
+        if not isinstance(choices, list) or not 2 <= len(choices) <= 4:
+            error(path + "/actions", "每幕需要 2 到 4 个行动选项")
+            continue
+        guaranteed = False
+        for key in choices:
+            action = tables["actions"].get(key) if isinstance(key, str) else None
+            if (not action or key in seen or key == scenario.get("begin_action") or action.get("ai_interaction")
+                    or action.get("risk_warning") or not action.get("effects")
+                    or tables["entities"].get(action.get("actor"), {}).get("kind") != "player"
+                    or action.get("intent") in ("sleep", "wait_period")):
+                error(path + "/actions", "序章选项必须引用独立、可本地执行且有结果的玩家行动")
+                continue
+            seen.add(key)
+            guaranteed |= not action.get("preconditions")
+        if not guaranteed:
+            error(path + "/actions", "每幕至少需要一个无需前置条件的选项")
+
+
 def _check_operation(operation, tables, path, error, condition=False):
     op = operation.get("op")
-    allowed = ({"at", "owned_by", "item_unissued", "quest_status", "attribute", "day", "evidence"} if condition
+    allowed = ({"at", "owned_by", "item_unissued", "quest_status", "profession", "attribute", "day", "evidence"} if condition
                else {"move", "transfer", "consume", "add_attribute", "activate_quest", "investigate", "npc_decision", "issue_item"})
     if op not in allowed:
         error(path, "不支持的规则：" + str(op))
@@ -218,6 +376,8 @@ def _check_operation(operation, tables, path, error, condition=False):
         error(path, "前置证据不完整")
     if op == "item_unissued" and operation.get("item") not in tables["items"]:
         error(path, "签发前置条件须引用物品")
+    if op == "profession" and (not isinstance(operation.get("value"), str) or operation["value"] not in tables["professions"]):
+        error(path, "专业条件需要引用角色创建中的专业 ID")
     references = {"entity": "entities", "location": "locations", "item": "items", "quest": "quests", "npc": "entities"}
     if not condition and op == "transfer":
         references.update({"from": "entities", "to": "entities"})

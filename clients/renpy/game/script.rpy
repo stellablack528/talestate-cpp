@@ -73,7 +73,9 @@ label start:
     if os.environ.get("TALESTATE_CHECK_SAVE"):
         $ tale.open_save(os.environ["TALESTATE_CHECK_SAVE"])
     elif os.environ.get("TALESTATE_UI_CHECK"):
-        $ tale.start()
+        $ tale.start(guided_opening=False)
+    elif os.environ.get("TALESTATE_START_SAVE"):
+        $ tale.open_save(os.environ["TALESTATE_START_SAVE"])
     else:
         $ tale.start_latest()
     $ tale_sync_audio()
@@ -87,6 +89,11 @@ label tale_loop:
 
 # A short engine-owned smoke flow, invoked only by the development check script.
 label tale_check:
+    if tale.view()["scenario"]["character_creation"] or tale.view()["scenario"]["prologue"]:
+        show screen tale_game
+        $ renpy.pause(0.5, hard=True)
+        $ renpy.screenshot(os.environ["TALESTATE_UI_CHECK"])
+        $ renpy.quit()
     if not os.environ.get("TALESTATE_CHECK_SAVE"):
         $ tale.session.perform("travel.village")
         python:
@@ -122,14 +129,17 @@ label tale_check:
         $ renpy.screenshot(os.environ["TALESTATE_UI_CHECK"] + ".quests-completed.png")
         hide screen tale_quests
         $ tale.session.engine.state["quests"] = quest_check_states
+    if os.environ.get("TALESTATE_CHECK_DESTINATION"):
+        $ tale.map_destination = os.environ["TALESTATE_CHECK_DESTINATION"]
     show screen tale_map
     $ renpy.pause(0.25, hard=True, modal=False)
     $ renpy.screenshot(os.environ["TALESTATE_UI_CHECK"] + ".map.png")
     hide screen tale_map
-    show screen tale_memory(npc_id="keeper")
-    $ renpy.pause(0.2, hard=True, modal=False)
-    $ renpy.screenshot(os.environ["TALESTATE_UI_CHECK"] + ".memory.png")
-    hide screen tale_memory
+    if "keeper" in tale.session.memory.records:
+        show screen tale_memory(npc_id="keeper")
+        $ renpy.pause(0.2, hard=True, modal=False)
+        $ renpy.screenshot(os.environ["TALESTATE_UI_CHECK"] + ".memory.png")
+        hide screen tale_memory
     if not os.environ.get("TALESTATE_CHECK_SAVE"):
         python:
             tale.session.dialogues["villager"] = [{"event_id": "scroll." + str(i), "minute": 0,
@@ -254,6 +264,12 @@ label tale_check:
         $ tale.sleep_waiting = True
         $ renpy.pause(2.2, hard=True, modal=False)
         $ assert tale.view()["clock"]["day"] == sleep_check_day + 2 and not tale.sleeping
+        $ tale_action("wait_next_period")
+        $ renpy.pause(0.2, hard=True, modal=False)
+        $ assert tale.sleep_job.local_rest.period == "afternoon"
+        $ tale.fast_forward_sleep()
+        $ assert tale.view()["clock"]["period"] == "afternoon" and not tale.sleeping
+        hide screen tale_sleep
     show screen tale_settings
     $ renpy.pause(0.3, hard=True, modal=True)
     $ renpy.screenshot(os.environ["TALESTATE_UI_CHECK"] + ".settings.png")

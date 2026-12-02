@@ -36,7 +36,8 @@ class Client:
         self.data_dir = Path(os.environ.get("TALESTATE_DATA_DIR", self.basedir / "userdata"))
         self.settings = Settings()
         self.session = None
-        self.worlds = sorted(path for path in self.worlds_dir.glob("*/world.json"))
+        self.worlds = sorted(self.worlds_dir.glob("*/world.json")) + sorted(
+            (self.data_dir / "local-worlds").glob("*/world.json"))
         self.status = "选择一个世界，开始旅途。"
         self.busy = False
         self.sleep_job = None
@@ -49,15 +50,52 @@ class Client:
         self.input = ""
         self.archive_path = ""
         self.chat_inputs = {}
+        self.map_destination = None
+        self.map_plan = []
+        self.map_transport_mode = "walk"
+        self.error = ""
+        self.clear_character_form()
+
+    def clear_character_form(self):
+        self.character_name = ""
+        self.character_profession = ""
+        self.custom_profession = ""
+        self.character_stat_page = False
+        self.character_stat_inputs = {}
         self.error = ""
 
-    def start(self, world_path=None):
+    def continue_character(self):
+        if not self.character_name.strip() or not self.character_profession:
+            self.error = "请填写名字并选择专业。"
+        elif any(row["id"] == self.character_profession and row.get("custom") for row in
+                 self.view()["scenario"]["character_creation"]) and not self.custom_profession.strip():
+            self.error = "请填写自定义专业。"
+        else:
+            self.error = ""
+            self.character_stat_inputs = {row["id"]: self.character_stat_inputs.get(row["id"], "") for row in
+                                          self.session.character_suggestions(self.character_profession)}
+            self.character_stat_page = True
+
+    def confirm_character(self):
+        try:
+            self.session.create_character(self.character_name, self.character_profession, self.custom_profession,
+                                          stat_inputs=self.character_stat_inputs)
+        except (ValueError, OSError) as error:
+            self.error = str(error)
+            return
+        self.clear_character_form()
+
+    def start(self, world_path=None, *, guided_opening=True):
         path = Path(world_path) if world_path else self.worlds[0]
-        self.session = Session(path, self.data_dir)
+        self.session = Session(path, self.data_dir, guided_opening=guided_opening)
+        self.clear_character_form()
         self.apply_settings()
         self.refresh_media()
         self.status = "世界已载入。可以输入行动，或选择下方的行动按钮。"
         self.selected_npc = None
+        self.map_destination = None
+        self.map_plan = []
+        self.map_transport_mode = "walk"
         self.sound_sequence = 0
         self.last_voice_event = None
 
@@ -84,9 +122,13 @@ class Client:
         if self.busy:
             return
         self.session = Session.open_save(folder, self.data_dir)
+        self.clear_character_form()
         self.apply_settings()
         self.refresh_media()
         self.selected_npc = None
+        self.map_destination = None
+        self.map_plan = []
+        self.map_transport_mode = "walk"
         self.sound_sequence = len(self.session.engine.state["events"])
         self.last_voice_event = None
         self.status = "已打开独立存档，世界、素材和人物记忆一起恢复。"
@@ -122,12 +164,37 @@ class Client:
     def view(self):
         return self.session.view() if self.session else None
 
-    def map_points(self):
-        view = self.session.view()
+    def map_points(self, view):
         size = view["map"]["size_km"]
-        return [{**row, "x": 0.08 + 0.84 * row["position_km"][0] / size.get("width", 12),
-                 "y": 0.12 + 0.76 * row["position_km"][1] / size.get("height", 8)}
-                for row in view["map"]["locations"]]
+        anchors = self.resource("maps", "region").get("points", {})
+        points = []
+        for row in view["map"]["locations"]:
+            x, y = anchors.get(row["id"], (0.08 + 0.84 * row["position_km"][0] / size.get("width", 12),
+                                          0.12 + 0.76 * row["position_km"][1] / size.get("height", 8)))
+            points.append({**row, "x": x, "y": y})
+        return points
+
+    def map_paths(self, view, points, route_nodes):
+        anchors = {row["id"]: (row["x"], row["y"]) for row in points}
+        bends = self.resource("maps", "region").get("route_bends", {})
+        preview = {frozenset((a, b)) for a, b in zip(route_nodes, route_nodes[1:])}
+        paths = []
+        for route in view["map"]["routes"]:
+            a, b = route["from"], route["to"]
+            paths.append(((anchors[a], *bends.get(f"{a}/{b}", ()), anchors[b]), frozenset((a, b)) in preview))
+        return paths
+
+    def map_preview(self, view, destination, mode="walk"):
+        start = view["location"]["id"]
+        layout, clock = view["map"], view["clock"]
+        if (view["combat"] or view["scenario"]["ended"] or clock["night"] and clock["curfew"]
+                or layout["modes"].get(mode, {}).get("vehicle") and layout["vehicle_location"] != start):
+            return []
+        planned = self.map_plan if mode == self.map_transport_mode else []
+        return self.session.engine.map.itineraries(
+            start, destination, mode, layout["routes"], view["actions"],
+            view["player"]["attributes"].get("coins", 0), planned,
+        )
 
     def perform(self, action=None, npc=None):
         if self.busy:
@@ -308,6 +375,23 @@ class Client:
         except OSError:
             self.status = "保存失败，请确认游戏目录可以写入。"
 
+    def resolve_risk(self, confirmed):
+        if not self.busy:
+            self._background(lambda: self.session.resolve_risk(confirmed))
+
+    def load_before_risk(self):
+        if self.busy:
+            return
+        try:
+            self.session.load("before_risk")
+            self.map_destination = None
+            self.map_plan = []
+            self.sound_sequence = len(self.session.engine.state["events"])
+            self.error = ""
+            self.status = "已回到进入危险区域前。"
+        except (OSError, ValueError) as error:
+            self.error = self.status = str(error)
+
     def load(self):
         if self.busy:
             return
@@ -336,12 +420,17 @@ class Client:
 
     def resource_file(self, kind, key):
         value = self.resource(kind, key).get("file")
-        if not value or not self.session:
+        if not isinstance(value, str) or not value or not self.session:
             return None
-        path = self.session.world_dir / value
-        if not path.is_file():
+        root = self.session.world_dir.resolve()
+        path = (root / value).resolve()
+        if not path.is_relative_to(root) or not path.is_file():
             return None
-        return path.resolve().as_posix()
+        return path.as_posix()
+
+    def scene_background(self, location):
+        key = location.get("background", location["id"])
+        return self.resource_file("backgrounds", key) or self.resource_file("backgrounds", "default")
 
     def memory(self, npc_id):
         if not npc_id or npc_id not in self.session.memory.records:
