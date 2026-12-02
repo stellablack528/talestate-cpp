@@ -1,9 +1,9 @@
 screen tale_scene(view):
     $ scene_key = view["location"].get("background", view["location"]["id"])
     $ art = tale.resource("backgrounds", scene_key)
-    $ art_file = tale.resource_file("backgrounds", scene_key)
+    $ art_file = tale.scene_background(view["location"])
     if art_file:
-        add art_file fit "cover"
+        add art_file xysize (config.screen_width, config.screen_height) fit "cover"
     elif scene_key == "forest":
         add Solid("#25382c")
         add Solid("#3c4c32") ypos 370 ysize 530
@@ -35,11 +35,152 @@ screen tale_scene(view):
                 add Solid("#514b43") xpos x ypos 495 xsize 12 ysize 110
     add Solid("#07171da8" if view["clock"]["night"] else "#07171d55")
 
+screen tale_opening_background(v):
+    if tale.scene_background(v["location"]):
+        use tale_scene(v)
+        add Solid("#07171d66")
+    else:
+        add Solid("#102a32")
+
 screen tale_game():
     tag game
     $ v = tale.view()
-    $ world_lines = [line for line in v["history"] if line["kind"] in ("fact", "narration")]
     default history_scroll = ui.adjustment(ranged=tale_history_ranged)
+    if v["scenario"]["character_creation"]:
+        if tale.character_stat_page:
+            use tale_character_stats_form(v)
+        else:
+            use tale_character_creation(v)
+    elif v["scenario"]["prologue"] and v["scenario"]["started"]:
+        use tale_prologue(v)
+    else:
+        use tale_play(v, history_scroll)
+
+screen tale_prologue(v):
+    $ scene = v["scenario"]["prologue"]
+    $ narrator = scene.get("narration_only", False)
+    default prologue_input = FieldInputValue(tale, "input", default=False)
+    timer 0.2 repeat True action Function(tale_tick)
+    key "game_menu" action Show("tale_settings")
+    use tale_opening_background(v)
+    textbutton "设置" xpos 1290 ypos 27 action Show("tale_settings")
+    frame:
+        xalign 0.5 yalign 0.53 xsize 1052 ysize 725 padding (46,32)
+        background Solid("#182522")
+        vbox:
+            spacing 18 xfill True
+            text v["title"] size 21 color "#c9ae78" substitute False
+            if v["player"]["profession"]:
+                text (v["player"]["name"] + "  /  " + v["player"]["profession"]) size 19 color "#bfb69e" substitute False
+            text scene["title"] size 36 color "#eee5d1" substitute False
+            viewport:
+                ysize (388 if narrator else 320) xfill True mousewheel True draggable True scrollbars "vertical"
+                vbox:
+                    spacing 16
+                    if v["history"] and not narrator:
+                        text v["history"][-1]["text"] size 22 color "#d9cbb0" xmaximum 910 substitute False
+                    text scene["text"] size 24 color "#eee5d1" xmaximum 910 substitute False
+            if narrator:
+                textbutton "进入故事" xalign 1.0 text_size 22 action Function(tale_action, "prologue.continue") sensitive not tale.busy
+            else:
+                text "你想说什么，或者做什么？" size 21 color "#d9cbb0"
+                hbox:
+                    spacing 12
+                    button:
+                        xsize 820 ysize 56 padding (15,8) background Solid("#263832")
+                        action prologue_input.Enable()
+                        input value prologue_input length 2000 xmaximum 770 copypaste True action Function(tale.submit)
+                    textbutton "发送" action Function(tale.submit) sensitive not tale.busy
+            if tale.error:
+                text tale.error size 17 color "#e4b38b" substitute False
+
+screen tale_character_creation(v):
+    default character_name_input = FieldInputValue(tale, "character_name", default=False)
+    default custom_profession_input = FieldInputValue(tale, "custom_profession", default=False)
+    $ choices = v["scenario"]["character_creation"]
+    key "game_menu" action Show("tale_settings")
+    use tale_opening_background(v)
+    textbutton "设置" xpos 1290 ypos 27 action Show("tale_settings")
+    frame:
+        xalign 0.5 yalign 0.5 xsize 1052 ysize 756 padding (42,32)
+        background Solid("#182522")
+        vbox:
+            xfill True spacing 13
+            text v["title"] size 22 color "#d0b37c" substitute False
+            text "创建角色" size 42 color "#eee5d1"
+            text "名字" size 22 color "#ddd3bb"
+            button:
+                xfill True ysize 57 padding (14,12) background Solid("#263832")
+                action character_name_input.Enable()
+                input value character_name_input copypaste True length 24 xmaximum 922 size 24
+            text "专业" size 22 color "#ddd3bb"
+            vbox:
+                spacing 8
+                for row_start in range(0, len(choices), 3):
+                    hbox:
+                        spacing 10
+                        for option in choices[row_start:row_start + 3]:
+                            button:
+                                xsize 312 ysize 82 padding (16,9)
+                                background Solid("#475945" if tale.character_profession == option["id"] else "#263832")
+                                hover_background Solid("#53664e")
+                                action [SetField(tale, "character_profession", option["id"]), SetField(tale, "error", "")]
+                                vbox:
+                                    spacing 4
+                                    text option["label"] color "#eee5d1" size 22 substitute False
+                                    if option.get("unit"):
+                                        text option["unit"] color "#cfcaac" size 16 substitute False
+            if any(option.get("custom") and option["id"] == tale.character_profession for option in choices):
+                text "自定义专业" size 19 color "#ddd3bb"
+                button:
+                    xfill True ysize 56 padding (14,12) background Solid("#263832")
+                    action custom_profession_input.Enable()
+                    input value custom_profession_input copypaste True length 24 xmaximum 922 size 23
+            if tale.error:
+                text tale.error xmaximum 915 size 19 color "#e4b38b" substitute False
+        if tale.session.character_suggestions(tale.character_profession):
+            textbutton "下一步：角色属性" xalign 1.0 yalign 1.0 text_size 23 padding (24,14):
+                action Function(tale.continue_character)
+        else:
+            textbutton "确认并进入故事" xalign 1.0 yalign 1.0 text_size 23 padding (24,14):
+                action [Function(tale.confirm_character), Function(tale_sync_audio)]
+
+screen tale_character_stats_form(v):
+    $ fields = tale.session.character_suggestions(tale.character_profession)
+    use tale_opening_background(v)
+    frame:
+        xalign 0.5 yalign 0.5 xsize 930 ysize 715 padding (42,34)
+        background Solid("#182522")
+        vbox:
+            xfill True spacing 18
+            text v["title"] size 22 color "#d0b37c" substitute False
+            text "角色属性" size 40 color "#eee5d1"
+            text "按你的角色填写。留空会采用建议值。" size 20 color "#d2c6a9"
+            viewport:
+                ysize 375 xfill True mousewheel True draggable True scrollbars "vertical"
+                vbox:
+                    xfill True spacing 12
+                    for field in fields:
+                        $ field_input = DictInputValue(tale.character_stat_inputs, field["id"], default=False)
+                        hbox:
+                            spacing 16
+                            text field["label"] xsize 185 size 23 yalign 0.5 substitute False
+                            button:
+                                xsize 120 ysize 50 padding (10,8) background Solid("#263832")
+                                action field_input.Enable()
+                                input value field_input copypaste True allow "0123456789０１２３４５６７８９" length 5 size 23
+                            text ("建议 " + str(field["suggested"]) + "，范围 " + str(field["min"]) + "–" + str(field["max"])) size 19 yalign 0.5 color "#d2c6a9"
+                        if field.get("description"):
+                            text field["description"] size 17 color "#c1c5ae" xmaximum 805 substitute False
+            if tale.error:
+                text tale.error size 20 color "#e4b38b" substitute False
+        hbox:
+            xalign 1.0 yalign 1.0 spacing 12
+            textbutton "返回" action [SetField(tale, "character_stat_page", False), SetField(tale, "error", "")]
+            textbutton "确认并进入故事" action [Function(tale.confirm_character), Function(tale_sync_audio)]
+
+screen tale_play(v, history_scroll):
+    $ world_lines = [line for line in v["history"] if line["kind"] in ("fact", "narration")]
     default world_input = FieldInputValue(tale, "input", default=False)
     timer 0.2 repeat True action Function(tale_tick)
     key "game_menu" action Show("tale_settings")
@@ -65,19 +206,30 @@ screen tale_game():
         background Solid("#1b211eeb") padding (24,24)
         vbox:
             spacing 18
-            text "旅人手记" style "section_title"
+            text ("旅人手记" if v["scenario"]["show_stats"] else "调查员") style "section_title"
             text v["player"]["name"] size 33 substitute False
-            text ("生命  " + str(v["stats"]["health"]) + " / " + str(v["stats"]["max_health"])) size 20 color "#d2c6a9"
-            bar value StaticValue(v["stats"]["health"], v["stats"]["max_health"]) xsize 245 ysize 8
-            text ("法力  " + str(v["stats"]["mana"]) + " / " + str(v["stats"]["max_mana"])) size 20 color "#b7cce1"
-            bar value StaticValue(v["stats"]["mana"], v["stats"]["max_mana"]) xsize 245 ysize 8 left_bar Solid("#759abc")
-            text ("攻击  " + str(v["stats"]["attack"]) + "     防御  " + str(v["stats"]["defense"])) size 20 color "#d2c6a9"
-            text ("法术强度  " + str(v["stats"]["magic_attack"])) size 20 color "#b7cce1"
-            text ("金币  " + str(v["player"]["attributes"].get("coins", 0))) size 20 color "#d2c6a9"
-            text ("荣誉  " + str(v["player"]["attributes"].get("honor", 0))) size 20 color "#d2c6a9"
+            if v["player"]["profession"]:
+                text v["player"]["profession"] size 20 color "#d2c6a9" xmaximum 255 substitute False
+            if v["character_stats"]:
+                for row in v["character_stats"][:5]:
+                    text (row["label"] + "  " + str(row["value"])) size 20 color "#d2c6a9" substitute False
+                if not v["scenario"]["currency_label"]:
+                    text ("金币  " + str(v["player"]["attributes"].get("coins", 0))) size 20 color "#d2c6a9"
+            elif v["scenario"]["show_stats"]:
+                text ("生命  " + str(v["stats"]["health"]) + " / " + str(v["stats"]["max_health"])) size 20 color "#d2c6a9"
+                bar value StaticValue(v["stats"]["health"], v["stats"]["max_health"]) xsize 245 ysize 8
+                text ("法力  " + str(v["stats"]["mana"]) + " / " + str(v["stats"]["max_mana"])) size 20 color "#b7cce1"
+                bar value StaticValue(v["stats"]["mana"], v["stats"]["max_mana"]) xsize 245 ysize 8 left_bar Solid("#759abc")
+                text ("攻击  " + str(v["stats"]["attack"]) + "     防御  " + str(v["stats"]["defense"])) size 20 color "#d2c6a9"
+                text ("法术强度  " + str(v["stats"]["magic_attack"])) size 20 color "#b7cce1"
+                if not v["scenario"]["currency_label"]:
+                    text ("金币  " + str(v["player"]["attributes"].get("coins", 0))) size 20 color "#d2c6a9"
+                text ("荣誉  " + str(v["player"]["attributes"].get("honor", 0))) size 20 color "#d2c6a9"
+            if v["scenario"]["currency_label"]:
+                text ("钱包  " + str(v["player"]["attributes"].get("coins", 0)) + " " + v["scenario"]["currency_label"]) size 20 color "#d2c6a9" substitute False
             add Solid("#a68c5144") ysize 1
             text v["location"]["name"] size 21 substitute False
-            if not v["clock"]["at_home"]:
+            if v["clock"]["curfew"] and not v["clock"]["at_home"]:
                 text ("归途约 " + str(v["clock"]["return_minutes"]) + " 分钟") style "small_note"
             null height 2
             vbox:
@@ -127,7 +279,7 @@ screen tale_game():
                                 elif not v["clock"]["night"]:
                                     textbutton "挑战" action Function(tale_action, "combat.start." + enemy["id"]) sensitive not tale.busy
 
-    if v["clock"]["night"]:
+    if v["clock"]["night"] and v["clock"]["curfew"]:
         frame:
             xpos 380 ypos 250 xsize 690 padding (20,15) background Solid("#1b211ee8")
             text ("夜深了，回家歇息吧。" if not v["clock"]["at_home"] else "灯火渐暗，可以歇息了。") color "#d7bd87" size 22
@@ -139,6 +291,8 @@ screen tale_game():
             mousewheel True draggable True scrollbars "vertical" yadjustment history_scroll yinitial 1.0
             vbox:
                 spacing 13
+                if not v["scenario"]["started"]:
+                    text v["scenario"]["intro"] size 23 color "#dfd7c3" substitute False
                 for line in world_lines:
                     text line["text"] size 21 xmaximum 950 color "#dfd7c3" substitute False
 
@@ -147,24 +301,36 @@ screen tale_game():
         background Solid("#171d1aed")
         vbox:
             spacing 15
-            hbox:
-                spacing 14
-                button:
-                    xsize 800 ysize 54 padding (14,10) background Solid("#30352c")
-                    action world_input.Enable()
-                    input value world_input copypaste True length 2000 xmaximum 770 action Function(tale.submit)
-                textbutton "行动" action Function(tale.submit) sensitive not tale.busy
-            hbox:
-                spacing 10
-                for action in v["actions"]:
-                    if not action.get("ai_interaction") and action["intent"] != "use" and not action["id"].startswith(("combat.start.", "combat.cast.", "combat.use.")):
-                        $ label = action["name"]
-                        if action["intent"] == "move":
-                            $ label += "  " + str(action["distance_km"]) + "km / " + str(action["duration_minutes"]) + "分钟"
-                        textbutton label text_size 17 padding (13,9) action Function(tale_action, action["id"]) sensitive not tale.busy
-                if v["combat"]:
-                    textbutton "法术" text_size 17 action Show("tale_magic")
-                    textbutton "药水" text_size 17 action Show("tale_inventory", initial_category="misc")
+            if v["scenario"]["ended"]:
+                text v["scenario"]["ending_title"] size 30 color "#e7cf9e" substitute False
+                hbox:
+                    spacing 12
+                    if v["scenario"]["risk_checkpoint"]:
+                        textbutton "回到危险前" action [Function(tale.load_before_risk), Function(tale_sync_audio)] sensitive not tale.busy
+                    textbutton "读取手动存档" action Function(tale_load) sensitive not tale.busy
+            elif v["scenario"]["risk_warning"]:
+                text v["scenario"]["risk_warning"] size 21 color "#e7b58d" xmaximum 950 substitute False
+                hbox:
+                    spacing 12
+                    textbutton "留在外面" action Function(tale.resolve_risk, False) sensitive not tale.busy
+                    textbutton "确认冒险" action Function(tale.resolve_risk, True) sensitive not tale.busy
+            else:
+                hbox:
+                    spacing 14
+                    button:
+                        xsize 800 ysize 54 padding (14,10) background Solid("#30352c")
+                        action world_input.Enable()
+                        input value world_input copypaste True length 2000 xmaximum 770 action Function(tale.submit)
+                    textbutton "行动" action Function(tale.submit) sensitive not tale.busy
+                hbox:
+                    spacing 10
+                    for action in v["actions"]:
+                        if (action["intent"] in ("sleep", "wait", "wait_period")
+                                or (v["combat"] and action["id"].startswith("combat.") and not action["id"].startswith(("combat.cast.", "combat.use.")))):
+                            textbutton action["name"] text_size 17 padding (13,9) action Function(tale_action, action["id"]) sensitive not tale.busy
+                    if v["combat"]:
+                        textbutton "法术" text_size 17 action Show("tale_magic")
+                        textbutton "药水" text_size 17 action Show("tale_inventory", initial_category="misc")
     if tale.error:
         text tale.error xpos 388 ypos 420 size 17 color "#e4b38b" xmaximum 1000 substitute False
 
@@ -239,7 +405,7 @@ screen tale_settings():
                     text "切换世界会开始新旅途，请先保存当前进度。" style "small_note"
                     hbox:
                         spacing 10
-                        for path in tale.worlds[:4]:
+                        for path in tale.worlds:
                             textbutton path.parent.name action [Function(tale.start, str(path)), Function(tale_sync_audio), Hide("tale_settings")] sensitive not tale.busy
                     text "音乐音量" style "small_note"
                     bar value Preference("music volume") style "bar" xmaximum 780
@@ -396,15 +562,64 @@ screen tale_quests():
                                         if quest["closing"]:
                                             text quest["closing"] size 19 color "#d7d5c7" xmaximum 985 substitute False
 
+init python:
+    class TaleMapOverlay(renpy.Displayable):
+        def __init__(self, routes, border, points, current):
+            super().__init__()
+            self.routes = routes
+            self.border = border
+            self.points = points
+            self.current = current
+
+        def render(self, width, height, st, at):
+            result = renpy.Render(width, height)
+            canvas = result.canvas()
+
+            def pixel(point):
+                return int(point[0] * width), int(point[1] * height)
+
+            for a, b in zip(self.border, self.border[1:]):
+                x1, y1 = pixel(a)
+                x2, y2 = pixel(b)
+                span = max(abs(x2 - x1), abs(y2 - y1))
+                for offset in range(0, span, 10):
+                    end = min(offset + 5, span)
+                    p = (x1 + (x2 - x1) * offset // span, y1 + (y2 - y1) * offset // span)
+                    q = (x1 + (x2 - x1) * end // span, y1 + (y2 - y1) * end // span)
+                    canvas.line((96, 56, 49, 220), p, q, 2)
+
+            for path, selected in sorted(self.routes, key=lambda row: row[1]):
+                positions = [pixel(point) for point in path]
+                canvas.lines((249, 234, 194, 230), False, positions, 5 if selected else 4)
+                canvas.lines((147, 75, 29, 255) if selected else (40, 105, 108, 220),
+                             False, positions, 3 if selected else 2)
+
+            for point in self.points:
+                center = pixel((point["x"], point["y"]))
+                active = point["id"] == self.current
+                canvas.circle((252, 238, 203, 255), center, 7 if active else 5)
+                canvas.circle((142, 74, 35, 255) if active else (21, 70, 74, 255), center, 5 if active else 3)
+            return result
+
 screen tale_map():
     modal True
     zorder 75
-    default selected = tale.view()["location"]["id"]
+    default selected = tale.map_destination or tale.view()["location"]["id"]
+    default route_index = 0
+    default transport_mode = tale.map_transport_mode
     $ v = tale.view()
-    $ points = tale.map_points()
+    $ points = tale.map_points(v)
     $ map_art = tale.resource_file("maps", "region")
+    $ map_style = tale.resource("maps", "region")
+    $ annotated = not map_art or map_style.get("draw_routes", False)
     $ destination = next((row for row in points if row["id"] == selected), points[0])
-    $ travel = next((a for a in v["actions"] if a["id"] == "travel." + selected), None)
+    $ current_pick = destination["id"]
+    $ has_transport = len(v["map"]["modes"]) > 1
+    $ currency = v["scenario"]["currency_label"] or "金币"
+    $ travel = next((a for a in v["actions"] if a.get("travel_mode") == transport_mode and a["target"] == current_pick), None)
+    $ previews = tale.map_preview(v, current_pick, transport_mode) if annotated or has_transport else []
+    $ preview = previews[min(route_index, len(previews) - 1)] if previews else None
+    $ map_labels = {point["id"]: point["map_label"] for point in points}
     timer 0.2 repeat True action Function(tale_tick)
     key "game_menu" action Hide("tale_map")
     add Solid("#080c0bce")
@@ -414,45 +629,99 @@ screen tale_map():
             spacing 24
             hbox:
                 xfill True
-                text "海岸地图" size 32 color "#e7d7af"
+                text v["scenario"]["map_title"] size 32 color "#e7d7af"
                 textbutton "关闭" xalign 1.0 action Hide("tale_map")
             hbox:
                 spacing 22
                 fixed:
                     xsize 900 ysize 506
                     if map_art:
-                        add map_art xsize 900 ysize 506 fit "cover"
+                        add map_art xsize 900 ysize 506 fit ("fill" if annotated else "cover")
                     else:
                         add Solid("#b1a27b")
+                    if annotated:
+                        add TaleMapOverlay(tale.map_paths(v, points, preview["path"] if preview else []), map_style.get("border", []), points, v["location"]["id"]) xsize 900 ysize 506
+                        for label in map_style.get("labels", []):
+                            text label["name"] xpos int(label["x"] * 900) ypos int(label["y"] * 506) anchor (0.5, 0.5) size label.get("size", 19) color label.get("color", "#493629") outlines [(1, "#f4ead1", 0, 0)] substitute False
                     for point in points:
-                        textbutton point["name"]:
-                            xpos int(point["x"] * 900) ypos int(point["y"] * 506) anchor (0.5,0.5)
-                            text_size 22 text_color ("#fff2c7" if point["id"] == v["location"]["id"] else "#f0e6ca")
-                            background Solid("#72643ced" if point["id"] == v["location"]["id"] else "#28362df2")
-                            padding (14,10)
-                            selected selected == point["id"]
-                            action SetScreenVariable("selected", point["id"])
+                        if annotated:
+                            textbutton point["map_label"]:
+                                xpos int(point["x"] * 900) ypos int(point["y"] * 506) yoffset -7 anchor (0.5, 1.0)
+                                text_size 15 text_color "#fbefd6" text_selected_color "#fff8e4"
+                                background Solid("#6d3b24" if point["id"] == v["location"]["id"] else "#203f42e8")
+                                selected_background Solid("#315f60")
+                                hover_background Solid("#407578")
+                                padding (7,4)
+                                selected current_pick == point["id"]
+                                action [SetScreenVariable("selected", point["id"]), SetScreenVariable("route_index", 0), SetField(tale, "map_destination", point["id"]), SetField(tale, "map_plan", [])]
+                        else:
+                            textbutton point.get("map_label", point["name"]):
+                                xpos int(point["x"] * 900) ypos int(point["y"] * 506) anchor (0.5,0.5)
+                                text_size (15 if v["scenario"]["choices"] else 22) text_color ("#fff2c7" if point["id"] == v["location"]["id"] else "#f0e6ca")
+                                background Solid("#72643ced" if point["id"] == v["location"]["id"] else "#28362df2")
+                                padding (14,10)
+                                selected current_pick == point["id"]
+                                action SetScreenVariable("selected", point["id"])
                 vbox:
-                    xsize 290 spacing 18
+                    xsize 290 spacing 12
                     text ("当前位置：" + v["location"]["name"]) size 23 color "#d4b87d" substitute False
                     text destination["name"] size 28 substitute False
-                    if selected == v["location"]["id"]:
+                    if has_transport:
+                        hbox:
+                            spacing 5
+                            for mode, method in v["map"]["modes"].items():
+                                textbutton method["label"] text_size 16 padding (9,7) selected transport_mode == mode:
+                                    action [SetScreenVariable("transport_mode", mode), SetScreenVariable("route_index", 0), SetField(tale, "map_transport_mode", mode), SetField(tale, "map_plan", [])]
+                    if current_pick == v["location"]["id"]:
                         text "你在这里。" size 20 color "#b9bda8"
+                    elif preview:
+                        if len(previews) > 1:
+                            hbox:
+                                spacing 8
+                                textbutton "路线一" text_size 16 selected route_index == 0 action SetScreenVariable("route_index", 0)
+                                textbutton "路线二" text_size 16 selected route_index == 1 action SetScreenVariable("route_index", 1)
+                        text ("约 " + str(preview["minutes"]) + " 分钟 / " + str(len(preview["path"]) - 1) + " 段") size 19 color "#ddbe8d"
+                        if has_transport:
+                            text ("全程 " + str(preview["cost"]) + " " + currency + "，本段 " + str(preview["first_cost"]) + " " + currency) size 17 color "#ddbe8d" substitute False
+                        text (" / ".join(map_labels[step] for step in preview["path"][1:])) size 16 color "#b9bda8" xmaximum 265 substitute False
+                        if preview["shortfall"]:
+                            text ("全程还差 " + str(preview["shortfall"]) + " " + currency + "。") size 17 color "#e4b38b" substitute False
+                        textbutton ("先去" + map_labels[preview["path"][1]]) text_size 19 action [SetField(tale, "map_plan", preview["path"][1:]), Function(tale_action, preview["first_action"]), Hide("tale_map")] sensitive (not tale.busy and bool(preview["first_action"]) and not preview["shortfall"])
                     elif travel:
                         text (str(travel["distance_km"]) + " 公里 / " + str(travel["duration_minutes"]) + " 分钟") size 20
                         textbutton "前往这里" action [Function(tale_action, travel["id"]), Hide("tale_map")] sensitive not tale.busy
                     elif v["combat"]:
                         text "战斗中无法移动。" size 19 color "#b9bda8"
-                    elif v["clock"]["night"]:
+                    elif v["clock"]["night"] and v["clock"]["curfew"]:
                         text "夜深了，只能沿路返家。" size 19 color "#b9bda8" xmaximum 270
+                    elif v["map"]["modes"][transport_mode].get("vehicle") and v["map"]["vehicle_location"] != v["location"]["id"]:
+                        text ("车辆停在 " + map_labels.get(v["map"]["vehicle_location"], "其他地点") + "。") size 19 color "#b9bda8" xmaximum 270 substitute False
+                    elif has_transport:
+                        text "这里没有可用的这种交通线路。可以换一种方式试试。" size 19 color "#b9bda8" xmaximum 270
                     else:
                         text "沿相连的道路逐站前往。" size 19 color "#b9bda8" xmaximum 270
                     null height 5
                     text "道路" size 22 color "#d4b87d"
-                    for route in v["map"]["routes"]:
-                        text (tale.session.engine.name(route["from"]) + " — " + tale.session.engine.name(route["to"])) size 20 substitute False
-                        text (str(route["distance_km"]) + " 公里 / " + str(route["minutes"]) + " 分钟") size 17 color "#b9bda8"
-            text "亮色标记是当前位置，点击地点查看路线。" size 18 color "#b9bda8"
+                    viewport:
+                        ysize (92 if has_transport else 128 if preview else 245) mousewheel True draggable True scrollbars "vertical"
+                        vbox:
+                            spacing 8
+                            for route in v["map"]["routes"]:
+                                if current_pick in (route["from"], route["to"]):
+                                    $ endpoint = route["to"] if route["from"] == current_pick else route["from"]
+                                    if transport_mode in route["options"]:
+                                        text (tale.session.engine.name(endpoint) + " / " + str(route["options"][transport_mode]["minutes"]) + " 分钟") size 17 color "#b9bda8" xmaximum 245 substitute False
+            if annotated:
+                hbox:
+                    spacing 22
+                    text "橙色圆点 当前位置" size 17 color "#e2b681"
+                    text "青线 开放道路" size 17 color "#afcebf"
+                    text "棕色实线 规划路线" size 17 color "#ddbe8d"
+                    if map_style.get("border"):
+                        text "棕色虚线 州界示意" size 17 color "#c5a28b"
+                    text "地图示意 / 游戏内用时" size 17 color "#b9bda8"
+            else:
+                text "亮色标记是当前位置，点击地点查看路线。" size 18 color "#b9bda8"
 
 transform tale_sleep_shade:
     alpha 0.0
@@ -498,12 +767,13 @@ screen tale_inventory(initial_category="quest"):
             spacing 22
             hbox:
                 xfill True
-                text "背包与装备" size 32 color "#e7d7af"
+                text ("背包与装备" if v["scenario"]["show_equipment"] else "背包") size 32 color "#e7d7af"
                 textbutton "关闭" xalign 1.0 action Hide("tale_inventory")
             hbox:
                 spacing 14
                 for key, title in [("quest", "任务物品"), ("misc", "日常杂物"), ("equipment", "装备物品")]:
-                    textbutton title action SetScreenVariable("category", key) selected category == key
+                    if key != "equipment" or v["scenario"]["show_equipment"]:
+                        textbutton title action SetScreenVariable("category", key) selected category == key
             hbox:
                 spacing 32
                 viewport:
@@ -530,16 +800,28 @@ screen tale_inventory(initial_category="quest"):
                                             textbutton "在此使用" action Function(tale.use_item, item["id"]) sensitive not tale.busy
                 vbox:
                     xsize 300 spacing 20
-                    text "角色属性" size 25 color "#d4b87d"
-                    text ("生命  " + str(v["stats"]["health"]) + " / " + str(v["stats"]["max_health"])) size 22
-                    text ("法力  " + str(v["stats"]["mana"]) + " / " + str(v["stats"]["max_mana"])) size 22 color "#b7cce1"
-                    text ("攻击  " + str(v["stats"]["attack"])) size 22
-                    text ("防御  " + str(v["stats"]["defense"])) size 22
-                    text ("法术强度  " + str(v["stats"]["magic_attack"])) size 22 color "#b7cce1"
-                    textbutton "已学法术" action Show("tale_magic")
-                    null height 8
-                    for slot, title in [("weapon", "武器"), ("offhand", "副手"), ("body", "护甲")]:
-                        text (title + "：" + tale.session.engine.name(v["equipment"][slot]) if slot in v["equipment"] else title + "：未装备") size 20 substitute False
+                    if v["character_stats"] or v["scenario"]["show_stats"]:
+                        text "角色属性" size 25 color "#d4b87d"
+                    if v["character_stats"]:
+                        viewport:
+                            ysize 210 xfill True mousewheel True draggable True scrollbars "vertical"
+                            vbox:
+                                spacing 12
+                                for row in v["character_stats"]:
+                                    text (row["label"] + "  " + str(row["value"])) size 22 substitute False
+                    elif v["scenario"]["show_stats"]:
+                        text ("生命  " + str(v["stats"]["health"]) + " / " + str(v["stats"]["max_health"])) size 22
+                        if v["scenario"]["show_magic"]:
+                            text ("法力  " + str(v["stats"]["mana"]) + " / " + str(v["stats"]["max_mana"])) size 22 color "#b7cce1"
+                            text ("法术强度  " + str(v["stats"]["magic_attack"])) size 22 color "#b7cce1"
+                        if v["scenario"]["show_equipment"]:
+                            text ("攻击  " + str(v["stats"]["attack"])) size 22
+                            text ("防御  " + str(v["stats"]["defense"])) size 22
+                    if v["scenario"]["show_magic"]:
+                        textbutton "已学法术" action Show("tale_magic")
+                    if v["scenario"]["show_equipment"]:
+                        for slot, title in [("weapon", "武器"), ("offhand", "副手"), ("body", "护甲")]:
+                            text (title + "：" + tale.session.engine.name(v["equipment"][slot]) if slot in v["equipment"] else title + "：未装备") size 20 substitute False
                     if tale.error:
                         text tale.error size 17 color "#e4b38b" xmaximum 280 substitute False
 

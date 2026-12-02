@@ -19,7 +19,7 @@ def delivery_recipients(engine, npc_id, context, player_input):
 
 def survey_locations(engine, context, player_input):
     scene = context["scene"]["id"]
-    known = {scene, *(location for location, _ in engine.map.neighbors(scene))}
+    known = {scene, *(location for location, _ in engine.map.neighbors(scene, engine.open_routes()))}
     npc = context["npc"]
     known.update(event.get("to_location") for event in npc["observations"] if event["type"] == "moved")
     return {key: engine.name(key) for key in engine.locations
@@ -68,13 +68,19 @@ def role_context(engine, memory, npc_id, events, player_input):
     location = engine.state["entities"][npc_id]["location"]
     visible_people = [{"id": key, "name": "来访者" if key == engine.player else entity["name"]} for key, entity in engine.entities.items()
                       if engine.state["entities"][key]["location"] == location]
+    setup = engine.world.get("scenario", {}).get("character_creation", {})
+    character = engine.state.get("player_character")
+    if character and npc_id in setup.get("known_by", []):
+        for person in visible_people:
+            if person["id"] == engine.player:
+                person.update(name=character["name"], profession=character["profession"])
     context = memory.context(npc_id, player_input)
     clock = engine.clock()
     from .exchange import shop_stock
     return {"player_input": player_input, "npc": context,
             "clock": {key: clock[key] for key in ("day", "label", "night")},
             "scene": {"id": location, "name": engine.name(location),
-                      "nearby_places": [engine.name(key) for key, _ in engine.map.neighbors(location)]},
+                      "nearby_places": [engine.name(key) for key, _ in engine.map.neighbors(location, engine.open_routes())]},
             "visible_people": visible_people,
             "own_items": own_items, "known_quests": quests, "witnessed_action": current,
             "own_attributes": dict(engine.state["entities"][npc_id]["attributes"]),

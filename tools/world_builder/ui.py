@@ -65,7 +65,8 @@ class WorldBuilderWindow(ttk.Frame):
         self.draft.pack(fill="both", expand=True)
         names_tab = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(names_tab, text="NPC 命名与参考")
-        ttk.Label(names_tab, text='命名规则（可留空）。支持 style、script（any / han / latin）、fixed_names 和 forbidden_names。').pack(anchor="w")
+        ttk.Label(names_tab, text='命名规则（可留空，按世界观识别）。可用 profile 选择 western_medieval 或 western_modern。',
+                  wraplength=760).pack(anchor="w")
         self.naming = ScrolledText(names_tab, wrap="word", undo=True, height=5)
         self.naming.pack(fill="x")
         ttk.Label(names_tab, text="文学参考（可选）。可粘贴作者摘记、命名习惯和出处，会随生成请求发送。").pack(anchor="w", pady=(10, 4))
@@ -234,6 +235,9 @@ class WorldBuilderWindow(ttk.Frame):
             return
         result = export(bundle, target)
         self.status.set("导出成功：" + result["world"])
+        if result["media_warnings"]:
+            messagebox.showwarning("场景与地图素材待补", "\n\n".join(result["media_warnings"]),
+                                   parent=self.winfo_toplevel())
 
 
 def main():

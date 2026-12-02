@@ -3,11 +3,22 @@
 
 def render_event(engine, event):
     kind = event["type"]
+    if kind == "prologue_continued":
+        return "过了一会儿，眼前的情形有了变化。"
     if kind == "moved":
         prefix = "" if event["entity"] == engine.player else engine.name(event["entity"])
+        if event.get("travel_mode"):
+            prefix += engine.map.modes[event["travel_mode"]]["label"]
         return f"{prefix}来到{engine.name(event['to_location'])}。"
     if kind == "clue_found":
-        return "获得线索：" + event.get("title", event["clue"])
+        finding = event.get("finding") or "获得线索：" + event.get("title", event["clue"])
+        scenario = engine.world.get("scenario", {})
+        if event.get("action") == scenario.get("begin_action") and "player_character" in engine.state:
+            profession = engine.state["player_character"]["profession_id"]
+            entry = next(row for row in scenario["character_creation"]["professions"] if row["id"] == profession)
+            if entry.get("opening"):
+                return entry["opening"] + "\n\n" + finding
+        return finding
     if kind == "npc_decided":
         return engine.name(event["npc"]) + "同意了这项请求。"
     if kind == "visit_scheduled":
@@ -64,9 +75,13 @@ def render_event(engine, event):
     if kind == "night_updates_skipped":
         return "昨晚有些见闻没能整理，今天的旅程已开始。"
     if kind == "attribute_changed":
-        if event["attribute"] == "quest_trust":
+        if event["attribute"] == "quest_trust" or event["attribute"] in engine.world.get("scenario", {}).get("hidden_attributes", []):
             return ""
+        currency = engine.world.get("scenario", {}).get("currency_label")
+        if event["attribute"] == "coins" and currency and event["entity"] == engine.player:
+            return f"钱包 {event['amount']:+d} {currency}，余额 {event['value']} {currency}。"
         labels = {"coins": "金币", "health": "生命", "stamina": "体力"}
+        labels.update({row["id"]: row["label"] for row in engine.character_stats})
         attribute = labels.get(event["attribute"], event["attribute"])
         amount = event["amount"]
         return f"{attribute} {'+' if amount >= 0 else ''}{amount}，现为 {event['value']}。"
@@ -111,5 +126,7 @@ def presentation(engine, events):
              "text": render_event(engine, event), "npc_id": event.get("npc") if event["type"] != "quest_feedback" else None,
              "expression": event.get("expression", "neutral"), "voice": event.get("voice")}
             for event in events if event["type"] not in ("item_created", "survey_offered") and
+            not (event["type"] == "prologue_continued" and event.get("narration")) and
             not (event["type"] == "attribute_changed" and event["attribute"] == "quest_trust") and
+            not (event["type"] == "attribute_changed" and event["attribute"] in engine.world.get("scenario", {}).get("hidden_attributes", [])) and
             (event["type"] != "moved" or event["entity"] == engine.player)]

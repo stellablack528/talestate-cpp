@@ -21,10 +21,13 @@ init -100 python:
         _tale_os.environ.get("TALESTATE_DATA_DIR", _tale_os.path.join(config.basedir, "userdata")),
         "renpy")
 
-define gui.text_font = "fonts/SourceHanSansLite.ttf"
-define gui.interface_text_font = "fonts/SourceHanSansLite.ttf"
+# Render common name separators with the bundled centered punctuation glyph,
+# including while IME or pasted text is still in the name field.
+define tale_text_font = FontGroup().add("fonts/SourceHanSansLite.ttf", 0x00B7, 0x00B7, target=0x2027).add("fonts/SourceHanSansLite.ttf", 0x2022, 0x2022, target=0x2027).add("fonts/SourceHanSansLite.ttf", 0x30FB, 0x30FB, target=0x2027).add("fonts/SourceHanSansLite.ttf", 0xFF65, 0xFF65, target=0x2027).add("fonts/SourceHanSansLite.ttf", None, None)
+define gui.text_font = tale_text_font
+define gui.interface_text_font = tale_text_font
 style default:
-    font "fonts/SourceHanSansLite.ttf"
+    font tale_text_font
     size 22
     color "#e6dec9"
 
