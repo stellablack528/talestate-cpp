@@ -35,7 +35,9 @@
 
 签发证明、介绍信等任务凭证时，先在 `items` 定义名称和内容，设置 `owner: null`、`category: quest`。签发动作以签发人为目标，启用 `ai_interaction`，含 `{op: item_unissued, item}` 前置条件以及同一 NPC 的 `npc_decision` 和 `{op: issue_item, item, npc}` 效果。NPC 确认同意后，运行时一次记录制作与交付事件，物品归入玩家背包。正式交验使用 `owned_by` 和指定接收人的 `transfer`，后续行动可匹配该动作产生的 `delivered` 证据。凭证通过这些动作流转。
 
-`night_opportunities` 可列出作者允许的次日约见条目。字段为 id、npc、location、title、minutes 和可选 preconditions。夜间统筹从符合条件、来得及抵达的候选中至多选一项。角色次日起床时已抵达，停留 minutes 分钟。玩家须在时限内到场并选择赴约，才留下 appointment_attended；逾期会记录错过，角色返回原地点。
+`night_opportunities` 可列出作者允许的次日约见条目。字段为 id、npc、location、title、minutes 和可选 preconditions。夜间统筹从符合条件、来得及抵达的候选中至多选一项。角色次日起床时已抵达，停留 minutes 分钟。玩家须在时限内到场并选择赴约，才留下 appointment_attended；逾期会记录错过。设为 `scheduled: true` 的约见在条件满足时由引擎安排。
+
+约见可填写 `on_missed`，包含另一个已存在的 `location`、到达后的停留时间 `minutes` 和在场时显示的 `activity`。实际失约且道路开放时，NPC 按路网出行，办完事再返回原地点。路途中两地都无法找到其本人。计划变化与失约事件一起保存，其他 NPC 不会自动知道改计划的原因。没有后续行程或道路未开放时，沿用原有返程逻辑。
 
 夜间角色可请求转交已有物品，也可写信。提案使用 `request:{recipient,title,letter:{name,text},return_receipt}`。运行时保存信件 ID、作者、收件人、来源事件和实际归属，并创建委托。如果需要回执，首段交付后再发出可选的回执委托。信件、回执、委托和约见进本局存档。
 

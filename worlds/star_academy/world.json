@@ -1,7 +1,7 @@
 {
   "format": "world-definition/v1",
   "world_id": "star_academy",
-  "revision": 3,
+  "revision": 4,
   "title": "霍格沃兹：缺刻之夜",
   "description": "霍格沃兹的春季观象实习险些把学生召集到禁行时段。轮值学生要核对星塔铜环上的旧刻度，让下一次实习准时开始。",
   "clock": {
@@ -48,7 +48,7 @@
     {
       "id": "court",
       "name": "庭院课堂",
-      "description": "石廊环绕着露天观象课堂。讲桌上摊着新版刻度印本，艾琳正在登记误响的集合铃。",
+      "description": "石廊环绕着露天观象课堂。讲桌上摊着新版刻度印本，旁边是登记集合铃误响的簿册。",
       "position_km": [
         2,
         1
@@ -494,6 +494,7 @@
   "night_opportunities": [
     {
       "id": "tutor_morning_review",
+      "scheduled": true,
       "npc": "tutor",
       "location": "court",
       "title": "艾琳的课前复核：核对诺拉的拓印",
@@ -517,7 +518,12 @@
           "location": "court"
         }
       ],
-      "minutes": 120
+      "minutes": 120,
+      "on_missed": {
+        "location": "archive",
+        "minutes": 180,
+        "activity": "在档案室翻查旧观象课的登记簿，准备把今天用过的刻度印本补录入档。"
+      }
     },
     {
       "id": "archivist_morning_demo",

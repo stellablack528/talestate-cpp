@@ -209,6 +209,15 @@ def validate_world(world):
                 or not row.get("title") or type(row.get("minutes")) is not int or row["minutes"] <= 0):
             error("/night_opportunities", "约见需要唯一 ID、有效人物、地点和时长")
         visit_ids.add(key)
+        if type(row.get("scheduled", False)) is not bool:
+            error(f"/night_opportunities/{key}/scheduled", "固定约见标记需要布尔值")
+        if "on_missed" in row:
+            plan = row["on_missed"]
+            if (not isinstance(plan, dict) or not isinstance(plan.get("location"), str)
+                    or plan["location"] not in tables["locations"] or plan["location"] == row.get("location")
+                    or type(plan.get("minutes")) is not int or plan["minutes"] <= 0
+                    or not isinstance(plan.get("activity"), str) or not plan["activity"].strip()):
+                error(f"/night_opportunities/{key}/on_missed", "失约后的行程需要另一个已有地点、正整数停留分钟数和当前活动")
         for rule in row.get("preconditions", []):
             _check_operation(rule, tables, "/night_opportunities", error, condition=True)
     for spell in tables["spells"].values():

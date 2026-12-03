@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from math import isfinite
 
 from .provider import ModelError
-from .quest_feedback import timing_issues
+from .quest_feedback import REACTIONS, adjust_trust, timing_issues
 
 
 # Each alternative must name the object that makes it meaningful.
@@ -96,19 +96,105 @@ def schedule_visit(engine, opportunity, day):
         engine._effect(state, events, {"op": "move", "entity": npc, "location": location}, "night.visit")
     engine._event(state, events, "visit_scheduled", visit=key, npc=npc, location=location,
                   title=opportunity["title"], day=day)
+    engine._discover(state)
+    for event in events:
+        event["turn"] = state["turn"]
     state["events"].extend(events)
     return events
 
 
+def ready_visits(engine, minutes):
+    visits = engine.state.get("visits", {})
+    routes = engine.open_routes()
+    return {row["id"]: row for row in engine.world.get("night_opportunities", [])
+            if row["id"] not in visits
+            and not any(visit["npc"] == row["npc"] and (
+                visit["status"] in ("open", "attended") or visit.get("missed_plan")) for visit in visits.values())
+            and all(engine.condition(rule) for rule in row.get("preconditions", []))
+            and engine.map.distance(engine.state["entities"][row["npc"]]["location"], row["location"], routes)
+                <= minutes * engine.map.speed / 60}
+
+
+def missed_plan_activity(engine, npc_id):
+    for visit in engine.state.get("visits", {}).values():
+        plan = visit.get("missed_plan")
+        if (visit["npc"] == npc_id and plan and plan["stage"] == "working"
+                and engine.state["entities"][npc_id]["location"] == plan["location"]):
+            return plan["activity"]
+    return ""
+
+
+def _start_missed_plan(engine, row, rule, missed, events):
+    npc = row["npc"]
+    entity = engine.state["entities"][npc]
+    if entity["location"] != row["location"]:
+        return
+    distance = engine.map.distance(row["location"], rule["location"], engine.open_routes())
+    if not isfinite(distance):
+        return
+    arrives = row["expires"] + engine.map.minutes(distance)
+    row["missed_plan"] = {"location": rule["location"], "activity": rule["activity"], "stage": "outbound",
+                          "arrives": arrives, "leaves": arrives + rule["minutes"]}
+    entity["in_transit"] = True
+    engine._event(engine.state, events, "npc_plan_changed", npc=npc, visit=missed["visit"],
+                  location=rule["location"], activity=rule["activity"], source_event_id=missed["event_id"],
+                  minute=row["expires"])
+
+
+def _advance_missed_plan(engine, row, events):
+    state = engine.state
+    npc, plan = row["npc"], row["missed_plan"]
+    entity = state["entities"][npc]
+    now = state["minute"]
+    expected = row["location"] if plan["stage"] == "outbound" else plan["location"]
+    if entity["location"] != expected:
+        entity.pop("in_transit", None)
+        del row["missed_plan"]
+        return
+    if plan["stage"] == "outbound" and now >= plan["arrives"]:
+        entity.pop("in_transit", None)
+        engine._effect(state, events, {"op": "move", "entity": npc, "location": plan["location"]}, "visit.changed_plan")
+        events[-1]["minute"] = plan["arrives"]
+        plan["stage"] = "working"
+    if plan["stage"] == "working" and now >= plan["leaves"]:
+        distance = engine.map.distance(plan["location"], row["origin"], engine.open_routes())
+        if not isfinite(distance):
+            plan["return_delayed"] = True
+            return
+        leaves = now if plan.get("return_delayed") else plan["leaves"]
+        plan.update(stage="returning", returns=leaves + engine.map.minutes(distance))
+        entity["in_transit"] = True
+    if plan["stage"] == "returning" and now >= plan["returns"]:
+        entity.pop("in_transit", None)
+        if entity["location"] != row["origin"]:
+            engine._effect(state, events, {"op": "move", "entity": npc, "location": row["origin"]}, "visit.changed_plan")
+            events[-1]["minute"] = plan["returns"]
+        del row["missed_plan"]
+
+
 def expire_visits(engine):
     state, events = engine.state, []
+    changes = {row["id"]: row["on_missed"] for row in engine.world.get("night_opportunities", []) if "on_missed" in row}
     for key, row in state.get("visits", {}).items():
         if row["status"] in ("open", "attended") and state["minute"] >= row["expires"]:
             if row["status"] == "open":
-                engine._event(state, events, "visit_missed", visit=key, npc=row["npc"], title=row["title"])
+                npc = row["npc"]
+                style = engine.entities[npc].get("quest_reaction", "balanced")
+                missed = engine._event(state, events, "visit_missed", visit=key, npc=npc, title=row["title"],
+                                       minute=row["expires"],
+                                       trust_change=adjust_trust(engine, state, npc, REACTIONS[style]["overdue"]))
+                if key in changes:
+                    _start_missed_plan(engine, row, changes[key], missed, events)
             row["status"] = "closed" if row["status"] == "attended" else "missed"
-            if state["entities"][row["npc"]]["location"] == row["location"] and row["origin"] != row["location"]:
+            if (not row.get("missed_plan") and state["entities"][row["npc"]]["location"] == row["location"]
+                    and row["origin"] != row["location"]):
                 engine._effect(state, events, {"op": "move", "entity": row["npc"], "location": row["origin"]}, "visit.return")
+        if row.get("missed_plan"):
+            _advance_missed_plan(engine, row, events)
+    if events:
+        engine._discover(state)
+    for event in events:
+        event["turn"] = state["turn"]
     state["events"].extend(events)
     return events
 

@@ -125,7 +125,7 @@ def presentation(engine, events):
              "speaker": engine.name(event["npc"]) if event["type"] == "dialogue" else "旅途",
              "text": render_event(engine, event), "npc_id": event.get("npc") if event["type"] != "quest_feedback" else None,
              "expression": event.get("expression", "neutral"), "voice": event.get("voice")}
-            for event in events if event["type"] not in ("item_created", "survey_offered") and
+            for event in events if event["type"] not in ("item_created", "survey_offered", "npc_plan_changed") and
             not (event["type"] == "prologue_continued" and event.get("narration")) and
             not (event["type"] == "attribute_changed" and event["attribute"] == "quest_trust") and
             not (event["type"] == "attribute_changed" and event["attribute"] in engine.world.get("scenario", {}).get("hidden_attributes", [])) and

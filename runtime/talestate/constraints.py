@@ -37,7 +37,8 @@ def blocked_scene_actions(engine, available):
 def condition_met(world, state, rule):
     op = rule["op"]
     if op == "at":
-        return state["entities"][rule["entity"]]["location"] == rule["location"]
+        entity = state["entities"][rule["entity"]]
+        return entity["location"] == rule["location"] and not entity.get("in_transit")
     if op == "owned_by":
         return state["owners"].get(rule["item"]) == rule["entity"]
     if op == "item_unissued":

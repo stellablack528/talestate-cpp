@@ -38,17 +38,21 @@ def deadline_label(engine, quest):
     return f"第 {day + 1} 天 {minute // 60:02d}:{minute % 60:02d}"
 
 
+def adjust_trust(engine, state, npc, amount):
+    attributes = state["entities"][npc]["attributes"]
+    before = attributes.get("quest_trust", 0)
+    attributes["quest_trust"] = max(-100, min(100, before + amount))
+    return attributes["quest_trust"] - before
+
+
 def feedback(engine, state, events, quest, npc, result):
     actor = engine.entities.get(npc)
     if not actor or actor["kind"] != "npc":
         return
     style = actor.get("quest_reaction", "balanced")
     requested = REACTIONS[style][result]
-    attributes = state["entities"][npc]["attributes"]
-    before = attributes.get("quest_trust", 0)
-    attributes["quest_trust"] = max(-100, min(100, before + requested))
     engine._event(state, events, "quest_feedback", quest=quest["id"], npc=npc,
-                  result=result, style=style, trust_change=attributes["quest_trust"] - before)
+                  result=result, style=style, trust_change=adjust_trust(engine, state, npc, requested))
 
 
 def mark_overdue(engine, state, events, quest, minute):

@@ -57,7 +57,7 @@ def witnessed_events(engine, npc_id, events, previous=()):
             visible = npc_id in event["participants"]
         elif kind == "spell_learned":
             visible = npc_id == event["teacher"]
-        elif kind in ("appointment_attended", "visit_scheduled", "visit_missed", "npc_decided",
+        elif kind in ("appointment_attended", "visit_scheduled", "visit_missed", "npc_plan_changed", "npc_decided",
                      "quest_expired", "quest_feedback", "survey_offered", "survey_reported",
                      "entrusted_items_sold", "errand_reported", "quest_failure_disclosed"):
             visible = npc_id == event["npc"]
@@ -68,7 +68,9 @@ def witnessed_events(engine, npc_id, events, previous=()):
         elif kind == "moved":
             if event["entity"] == npc_id:
                 visible = True
-            elif location in (event["from_location"], event["to_location"]):
+            elif (event.get("action") != "visit.changed_plan"
+                  and not engine.state["entities"][npc_id].get("in_transit")
+                  and location in (event["from_location"], event["to_location"])):
                 result.append({"event_id": event["event_id"], "type": "presence",
                                "entity": event["entity"], "location": location,
                                "arrived": location == event["to_location"],
@@ -121,6 +123,9 @@ class MemoryStore:
                 if event["type"] == "quest_feedback" and event["trust_change"]:
                     self.change_impression(npc_id, event["trust_change"], event["event_id"],
                                            "亲历的委托反馈：" + engine.quests[event["quest"]]["title"])
+                if event["type"] in ("appointment_attended", "visit_missed") and event.get("trust_change"):
+                    action = "按约赴约：" if event["type"] == "appointment_attended" else "错过约见："
+                    self.change_impression(npc_id, event["trust_change"], event["event_id"], action + event["title"])
                 if event["type"] == "quest_completed" and event["quest"] not in rated_quests:
                     self.change_impression(npc_id, 1, event["event_id"],
                                            "亲眼确认玩家完成：" + engine.quests[event["quest"]]["title"])

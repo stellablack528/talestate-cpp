@@ -4,7 +4,7 @@ from copy import deepcopy
 from .exchange import reserved_items
 from .provider import ModelError
 from .memory import select_notes
-from .story import create_delivery_item, create_errand, schedule_visit
+from .story import create_delivery_item, create_errand, ready_visits, schedule_visit
 
 TOPICS = {"daily": "收工后的闲谈", "supplies": "生意和日常物资", "help": "互相照应",
           "tomorrow": "明天的安排", "news": "近日见闻"}
@@ -43,7 +43,10 @@ def evolve_day(request_reply, engine, memory, day, overnight_minutes=720):
     active_locations = set()
     start = engine.world.get("clock", {}).get("start_minute", 480)
     for key, record in memory.records.items():
-        location = engine.state["entities"][key]["location"]
+        entity = engine.state["entities"][key]
+        if entity.get("in_transit"):
+            continue
+        location = entity["location"]
         groups.setdefault(location, []).append(key)
         if (record.get("daily_state", {}).get("day") == day or
                 any(row.get("day") == day for row in record.get("notes", [])) or
@@ -59,13 +62,8 @@ def evolve_day(request_reply, engine, memory, day, overnight_minutes=720):
                            "activity": record.get("daily_state", {}).get("activity", "")[:400],
                            "experiences": select_notes([note for note in record.get("notes", []) if note.get("day") == day], limit=4),
                            "plans": memory.context(key)["plans"][:4]})
-    opportunities = {row["id"]: row for row in engine.world.get("night_opportunities", [])
-                     if row["id"] not in engine.state.get("visits", {})
-                     and all(engine.condition(rule) for rule in row.get("preconditions", []))
-                     and engine.map.minutes(engine.map.distance(engine.state["entities"][row["npc"]]["location"],
-                                                                 row["location"])) <= overnight_minutes
-                     and not any(visit["npc"] == row["npc"] and visit["status"] in ("open", "attended")
-                                 for visit in engine.state.get("visits", {}).values())}
+    opportunities = {key: row for key, row in ready_visits(engine, overnight_minutes).items()
+                     if not row.get("scheduled")}
     result = request_reply(
         '你是中世纪小镇的日常生活统筹。返回JSON示例：'
         '{"meetings":[{"participants":["baker","villager"],"topic":"supplies"}]}。'

@@ -1,7 +1,7 @@
 """One authority for positions, ownership, tasks, time and committed events."""
 
 from copy import deepcopy
-from .quest_feedback import reward_feedback
+from .quest_feedback import adjust_trust, reward_feedback
 from .travel import TravelMap
 from .story import (
     alternatives, change_honor, issue_receipt, matches, quest_items, record_entrusted_loss,
@@ -236,7 +236,8 @@ class Engine:
             return []
         location = self.state["entities"][self.player]["location"]
         return [key for key, npc in self.entities.items() if npc["kind"] == "npc"
-                and self.state["entities"][key]["location"] == location]
+                and self.state["entities"][key]["location"] == location
+                and not self.state["entities"][key].get("in_transit")]
 
     def _event(self, state, events, kind, **data):
         state["sequence"] += 1
@@ -402,6 +403,9 @@ class Engine:
         for effect in action.get("effects", []):
             self._effect(candidate, events, effect, action_id)
         self._complete_quests(candidate, events)
+        visit = next((event for event in events if event["type"] == "appointment_attended"), None)
+        if visit and not any(event["type"] == "quest_feedback" and event["npc"] == visit["npc"] for event in events):
+            visit["trust_change"] = adjust_trust(self, candidate, visit["npc"], 1)
         if not events:
             return []
         if scene:
@@ -452,6 +456,7 @@ class Engine:
     def _discover(self, state):
         location = state["entities"][self.player]["location"]
         for key, entity in self.entities.items():
-            if entity["kind"] == "npc" and state["entities"][key]["location"] == location:
+            if (entity["kind"] == "npc" and state["entities"][key]["location"] == location
+                    and not state["entities"][key].get("in_transit")):
                 if key not in state["encountered_npcs"]:
                     state["encountered_npcs"].append(key)

@@ -13,6 +13,7 @@ from talestate.narration import render_event
 from talestate.savegame import list_saves, export_save, import_save
 from talestate.memory import knowledge_text
 from talestate.session import SleepTurn
+from talestate.story import missed_plan_activity
 
 
 class Settings:
@@ -331,7 +332,8 @@ class Client:
         return self.memory(npc_id).get("expression", "neutral")
 
     def npc_activity(self, npc_id):
-        return self.memory(npc_id).get("daily_state", {}).get("activity", "")
+        return (missed_plan_activity(self.session.engine, npc_id)
+                or self.memory(npc_id).get("daily_state", {}).get("activity", ""))
 
     def _background(self, operation):
         self.busy = True

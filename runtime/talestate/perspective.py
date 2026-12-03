@@ -2,6 +2,7 @@
 
 from .memory import witnessed_events
 from .quest_feedback import deadline_label
+from .story import missed_plan_activity
 
 
 def delivery_recipients(engine, npc_id, context, player_input):
@@ -67,7 +68,7 @@ def role_context(engine, memory, npc_id, events, player_input):
     # Names are public. Other people's profiles, author_notes and memories are not.
     location = engine.state["entities"][npc_id]["location"]
     visible_people = [{"id": key, "name": "来访者" if key == engine.player else entity["name"]} for key, entity in engine.entities.items()
-                      if engine.state["entities"][key]["location"] == location]
+                      if engine.state["entities"][key]["location"] == location and not engine.state["entities"][key].get("in_transit")]
     setup = engine.world.get("scenario", {}).get("character_creation", {})
     character = engine.state.get("player_character")
     if character and npc_id in setup.get("known_by", []):
@@ -75,6 +76,9 @@ def role_context(engine, memory, npc_id, events, player_input):
             if person["id"] == engine.player:
                 person.update(name=character["name"], profession=character["profession"])
     context = memory.context(npc_id, player_input)
+    activity = missed_plan_activity(engine, npc_id)
+    if activity:
+        context["daily_state"]["activity"] = activity
     clock = engine.clock()
     from .exchange import shop_stock
     return {"player_input": player_input, "npc": context,

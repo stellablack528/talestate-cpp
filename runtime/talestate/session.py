@@ -129,6 +129,7 @@ class Session:
         location_view = deepcopy(engine.locations[location])
         location_view["description"] = engine.location_description(location)
         npc_ids = [key for key in state["encountered_npcs"] if key in engine.entities]
+        present_npcs = engine.present_npcs()
         return {"world_id": self.world["world_id"], "title": self.world.get("title", self.world["world_id"]),
                 "player": {"id": engine.player, "name": engine.name(engine.player),
                            "profession": state.get("player_character", {}).get("profession", ""),
@@ -143,7 +144,7 @@ class Session:
                 "enemies": [{**deepcopy(row), "max_health": row["health"], **deepcopy(state.get("enemies", {}).get(row["id"], {}))}
                             for row in self.world.get("encounters", []) if row["location"] == location],
                 "npcs": [{"id": key, "name": engine.name(key),
-                          "present": state["entities"][key]["location"] == location,
+                          "present": key in present_npcs,
                           "portrait": engine.entities[key].get("portrait", key)} for key in npc_ids],
                 "quests": [{"id": key, "title": quests[key]["title"], "status": status,
                             "description": ("受托物品已另作处置，原委托结束。可以向委托人说明。"
@@ -183,7 +184,7 @@ class Session:
                              "show_magic": bool(self.world.get("spells")),
                              "currency_label": scenario.get("currency_label", ""),
                              "map_title": scenario.get("map_title", "地图"), "choices": bool(scenario.get("choices"))},
-                "choices": self.choices(actions), "actions": deepcopy(actions), "present_npcs": engine.present_npcs(),
+                "choices": self.choices(actions), "actions": deepcopy(actions), "present_npcs": present_npcs,
                 "history": deepcopy(self.history), "model_enabled": self.provider.configured,
                 "usage": dict(self.provider.usage),
                 "model_phases": deepcopy(getattr(self.provider, "phase_usage", {}))}
@@ -419,6 +420,9 @@ class Session:
         people = [engine.name(key) for key in engine.present_npcs()]
         if people:
             description += " 你看到了" + "、".join(people) + "。"
+        for visit in engine.state.get("visits", {}).values():
+            if visit["location"] == location and visit.get("missed_plan"):
+                description += " " + engine.name(visit["npc"]) + "已经离开约见地点。"
         return description
 
     def _scene_reply(self, text, reply=None):
@@ -651,7 +655,7 @@ class Session:
 
     def prepare_sleep(self):
         from .nightly import settle_npcs
-        from .story import expire_visits, expire_errands
+        from .story import expire_visits, expire_errands, ready_visits, schedule_visit
 
         candidate = deepcopy(self.engine)
         events = candidate.execute("sleep")
@@ -660,12 +664,18 @@ class Session:
         settle_npcs(candidate, memory, previous_day)
         events += expire_visits(candidate)
         events += settle_deadlines(candidate)
+        elapsed = candidate.state["minute"] - self.engine.state["minute"]
+        scheduled_npcs = set()
+        for row in ready_visits(candidate, elapsed).values():
+            if row.get("scheduled") and row["npc"] not in scheduled_npcs:
+                events += schedule_visit(candidate, row, previous_day + 1)
+                scheduled_npcs.add(row["npc"])
         memory.observe(candidate, expire_errands(candidate, candidate.clock()["day"]), "")
         candidate.state.pop("night_in_progress", None)
         dialogues = {npc_id: rows for npc_id in self.dialogues
                      if (rows := self.recent_dialogues(npc_id, previous_day))}
         return SleepTurn(candidate, memory, events, previous_day,
-                         candidate.state["minute"] - self.engine.state["minute"], dialogues)
+                         elapsed, dialogues)
 
     def enrich_sleep(self, rest, skipped=lambda: False):
         from .nightly import summarize_day, dialogue_batches
