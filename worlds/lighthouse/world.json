@@ -1,9 +1,19 @@
 {
   "format": "world-definition/v1",
   "world_id": "lighthouse",
-  "revision": 7,
+  "revision": 12,
+  "npc_naming": {
+    "style": "西欧中世纪海岸村庄，姓名使用通行中文译名。",
+    "fixed_names": {
+      "villager": "阿黛拉",
+      "keeper": "奥多",
+      "baker": "玛蒂尔达",
+      "merchant": "马丁",
+      "mage": "伊莲娜"
+    }
+  },
   "title": "海岸的一天",
-  "description": "玩家住在海边小屋，从家经村庄前往灯塔。林岚备有给陈伯的药包，周穗经营村里的面包房。路程影响时间，夜间可返家休息。送药、次日罗盘与次日送面包均以实际接取和交付推进。",
+  "description": "玩家住在海边小屋，从家经村庄前往灯塔。阿黛拉备有给奥多的药包，玛蒂尔达经营村里的面包房。路程影响时间，夜间可返家休息。送药、次日罗盘与次日送面包均以实际接取和交付推进。",
   "clock": {
     "start_minute": 480,
     "night_minute": 1200,
@@ -49,7 +59,7 @@
     {
       "id": "village",
       "name": "村庄",
-      "description": "村庄依着港湾而建，林岚照看杂货铺，周穗在旁边的石炉面包房忙碌。另一条海岸路通向八公里外的灯塔。",
+      "description": "村庄依着港湾而建，阿黛拉照看杂货铺，玛蒂尔达在旁边的石炉面包房忙碌。另一条海岸路通向八公里外的灯塔。",
       "position_km": [
         3,
         2
@@ -60,7 +70,7 @@
     {
       "id": "lighthouse",
       "name": "灯塔",
-      "description": "石塔立在海岸，陈伯在这里值守。从这里返回村庄需要两小时，回家还需再走半小时。",
+      "description": "石塔立在海岸，奥多在这里值守。从这里返回村庄需要两小时，回家还需再走半小时。",
       "position_km": [
         11,
         2
@@ -100,38 +110,46 @@
     {
       "id": "villager",
       "kind": "npc",
-      "name": "林岚",
+      "name": "阿黛拉",
       "quest_reaction": "strict",
       "location": "village",
       "attributes": {},
-      "profile": "林岚是村里的杂货铺掌柜，年轻时跟船运货，后来回乡照顾家人。她讲究信用、说话爽快，熟悉海边道路，和守塔人陈伯多年互相照应。她已替陈伯备好一包药。她与邻铺面包师周穗相识，昨天向周穗订了一只海盐面包，约好第二天取。",
+      "profile": "阿黛拉是村里的杂货铺掌柜，年轻时跟船运货，后来回乡照顾家人。她讲究信用、说话爽快，熟悉海边道路，和守塔人奥多多年互相照应。她已替奥多备好一包药。她与邻铺面包师玛蒂尔达相识，昨天向玛蒂尔达订了一只海盐面包，约好第二天取。",
       "memory_file": "npcs/villager.json",
       "portrait": "villager",
-      "author_notes": "作者指导，不给角色模型读：送药接取由 accept_delivery 的实际事件确定；林岚只亲历自己交出药包，不会因此知道陈伯后来收药或给罗盘。不得把她与玩家的私聊传给其他NPC。次日她可实际收到 salt_bread；玩家是否接取、是否携带面包不能从全局任务或背包推断，只从与她直接有关的交付和交谈获知。"
+      "author_notes": "作者指导，不给角色模型读：送药接取由 accept_delivery 的实际事件确定；阿黛拉只亲历自己交出药包，不会因此知道奥多后来收药或给罗盘。不得把她与玩家的私聊传给其他NPC。次日她可实际收到 salt_bread；玩家是否接取、是否携带面包不能从全局任务或背包推断，只从与她直接有关的交付和交谈获知。"
     },
     {
       "id": "keeper",
       "kind": "npc",
-      "name": "陈伯",
+      "name": "奥多",
+      "trusted_topics": [
+        {
+          "id": "tide_gauge",
+          "title": "问奥多旧潮尺是怎么看的",
+          "information": "旧潮尺上的短划只记涨潮，长划记退潮。要看它有没有变，得在同一个时辰比较，别拿午后的水线跟昨夜比。",
+          "minimum_trust": 1
+        }
+      ],
       "quest_reaction": "patient",
       "location": "lighthouse",
       "attributes": {},
-      "profile": "陈伯是年长的守塔人，年轻时做过领航水手，寡言但重情义。他一直保存着一枚刻有海浪的黄铜旧罗盘。他托村庄的林岚准备药品，开始时仍在等待她的消息。",
+      "profile": "奥多是年长的守塔人，年轻时做过领航水手，寡言但重情义。他一直保存着一枚刻有海浪的黄铜旧罗盘。他托村庄的阿黛拉准备药品，开始时仍在等待她的消息。",
       "memory_file": "npcs/keeper.json",
       "portrait": "keeper",
-      "author_notes": "作者指导，不给角色模型读：陈伯起初不知道玩家是否接取林岚的委托。送药实际发生后才认识这次交付并提出次日邀请；day>=2 且邀请有效时才可转移 compass。邀请、奖励、任务条件属于规则；未发生的剧情不能预装成角色知识。陈伯不知村庄私聊与面包委托进展。"
+      "author_notes": "作者指导，不给角色模型读：奥多起初不知道玩家是否接取阿黛拉的委托。送药实际发生后才认识这次交付并提出次日邀请；day>=2 且邀请有效时才可转移 compass。邀请、奖励、任务条件属于规则；未发生的剧情不能预装成角色知识。奥多不知村庄私聊与面包委托进展。"
     },
     {
       "id": "baker",
       "kind": "npc",
-      "name": "周穗",
+      "name": "玛蒂尔达",
       "quest_reaction": "patient",
       "location": "village",
       "attributes": {},
       "memory_file": "npcs/baker.json",
       "portrait": "baker",
-      "profile": "周穗是村里的面包师，约五十岁，父亲曾在港口给出海的人烤耐放的面包。她接手父亲留下的石炉，习惯清早揉面，做事细致，说话温和实在。她昨天接到邻铺掌柜林岚的一只海盐面包订单，约好第二天取。",
-      "author_notes": "作者指导，不给角色模型读：day>=2 可向旅人提出把 salt_bread 送给林岚的小忙，只有玩家明确同意并成功执行 accept_bread_delivery 才交出面包、激活任务。送达给林岚不自动成为周穗亲历；玩家回来告知也只是直接交谈中的消息。无额外奖励或后续预设任务，不新增引擎效果。"
+      "profile": "玛蒂尔达是村里的面包师，约五十岁，父亲曾在港口给出海的人烤耐放的面包。她接手父亲留下的石炉，习惯清早揉面，做事细致，说话温和实在。她昨天接到邻铺掌柜阿黛拉的一只海盐面包订单，约好第二天取。",
+      "author_notes": "作者指导，不给角色模型读：day>=2 可向旅人提出把 salt_bread 送给阿黛拉的小忙，只有玩家明确同意并成功执行 accept_bread_delivery 才交出面包、激活任务。送达给阿黛拉不自动成为玛蒂尔达亲历；玩家回来告知也只是直接交谈中的消息。无额外奖励或后续预设任务，不新增引擎效果。"
     },
     {
       "id": "merchant",
@@ -142,7 +160,7 @@
         "coins": 20
       },
       "memory_file": "npcs/merchant.json",
-      "profile": "马丁是镇上的行商，早年随商队往返沿海村镇，如今在村庄广场经营小摊。他卖食品和旅行装备，按标价收钱，也接受有用物件抵价，愿意收下合适的礼物，不会无故白送货物。他和面包师周穗、杂货铺林岚打过照面，不知道她们与旅人的私下谈话。",
+      "profile": "马丁是镇上的行商，早年随商队往返沿海村镇，如今在村庄广场经营小摊。他卖食品和旅行装备，按标价收钱，也接受有用物件抵价，愿意收下合适的礼物，不会无故白送货物。他和面包师玛蒂尔达、杂货铺阿黛拉打过照面，不知道她们与旅人的私下谈话。",
       "shop": {
         "prices": {
           "shop_bread": 1,
@@ -185,18 +203,18 @@
   "items": [
     {
       "id": "medicine",
-      "name": "给陈伯的药包",
+      "name": "给奥多的药包",
       "owner": "villager"
     },
     {
       "id": "compass",
-      "name": "陈伯的旧罗盘",
+      "name": "奥多的旧罗盘",
       "owner": "keeper",
-      "description": "陈伯年轻时跑船用的黄铜罗盘，刻着海浪。"
+      "description": "奥多年轻时跑船用的黄铜罗盘，刻着海浪。"
     },
     {
       "id": "salt_bread",
-      "name": "林岚订的海盐面包",
+      "name": "阿黛拉订的海盐面包",
       "owner": "baker",
       "description": "用干净布巾裹好的圆面包，表皮撒着少许海盐。"
     },
@@ -335,7 +353,7 @@
       "target": "villager",
       "ai_interaction": true,
       "duration_minutes": 5,
-      "description": "明确同意林岚的请求，接过给陈伯的药包。",
+      "description": "明确同意阿黛拉的请求，接过给奥多的药包。",
       "preconditions": [
         {
           "op": "at",
@@ -373,14 +391,14 @@
     },
     {
       "id": "deliver_medicine",
-      "name": "把药包交给陈伯",
+      "name": "把药包交给奥多",
       "intent": "deliver",
       "actor": "player",
       "target": "keeper",
       "ai_interaction": true,
       "item": "medicine",
       "duration_minutes": 5,
-      "description": "将背包中林岚托付的药包实际转交守塔人陈伯。",
+      "description": "将背包中阿黛拉托付的药包实际转交守塔人奥多。",
       "preconditions": [
         {
           "op": "at",
@@ -414,13 +432,13 @@
     },
     {
       "id": "collect_compass",
-      "name": "接受陈伯的旧罗盘",
+      "name": "接受奥多的旧罗盘",
       "intent": "receive",
       "actor": "player",
       "target": "keeper",
       "ai_interaction": true,
       "duration_minutes": 5,
-      "description": "第二天应邀来找陈伯，接受他承诺赠送的新东西：旧罗盘。",
+      "description": "第二天应邀来找奥多，接受他承诺赠送的新东西：旧罗盘。",
       "preconditions": [
         {
           "op": "day",
@@ -458,14 +476,14 @@
     },
     {
       "id": "accept_bread_delivery",
-      "name": "接下周穗的送面包请求",
+      "name": "接下玛蒂尔达的送面包请求",
       "intent": "accept",
       "actor": "player",
       "target": "baker",
       "item": "salt_bread",
       "ai_interaction": true,
       "duration_minutes": 5,
-      "description": "第二天起，明确答应周穗，接过林岚订的海盐面包。",
+      "description": "第二天起，明确答应玛蒂尔达，接过阿黛拉订的海盐面包。",
       "preconditions": [
         {
           "op": "day",
@@ -507,14 +525,14 @@
     },
     {
       "id": "deliver_bread",
-      "name": "把海盐面包交给林岚",
+      "name": "把海盐面包交给阿黛拉",
       "intent": "deliver",
       "actor": "player",
       "target": "villager",
       "item": "salt_bread",
       "ai_interaction": true,
       "duration_minutes": 5,
-      "description": "将周穗托付的海盐面包实际交给订面包的林岚。",
+      "description": "将玛蒂尔达托付的海盐面包实际交给订面包的阿黛拉。",
       "preconditions": [
         {
           "op": "at",
@@ -550,12 +568,12 @@
   "quests": [
     {
       "id": "deliver_medicine",
-      "title": "替林岚把药包交给灯塔的陈伯",
+      "title": "替阿黛拉把药包交给灯塔的奥多",
       "giver": "villager",
       "initial_status": "available",
       "deadline_minutes": 840,
       "early_minutes": 180,
-      "description": "到村庄与林岚交谈，可接取这项委托。",
+      "description": "到村庄与阿黛拉交谈，可接取这项委托。",
       "complete_when": {
         "type": "delivered",
         "item": "medicine",
@@ -578,11 +596,11 @@
     },
     {
       "id": "visit_keeper_tomorrow",
-      "title": "第二天再访陈伯，领取旧罗盘",
+      "title": "第二天再访奥多，领取旧罗盘",
       "giver": "keeper",
       "initial_status": "available",
       "hidden_until_active": true,
-      "description": "送药后陈伯约你第二天再来，要给你一件新东西——他年轻时跑船用的旧罗盘。第一天不可领取。",
+      "description": "送药后奥多约你第二天再来，要给你一件新东西——他年轻时跑船用的旧罗盘。第一天不可领取。",
       "complete_when": {
         "type": "delivered",
         "item": "compass",
@@ -594,11 +612,11 @@
     },
     {
       "id": "deliver_bread",
-      "title": "替周穗把海盐面包送给林岚",
+      "title": "替玛蒂尔达把海盐面包送给阿黛拉",
       "giver": "baker",
       "recipient": "villager",
       "initial_status": "available",
-      "description": "第二天起可到村庄与周穗交谈，帮她把林岚订的面包送到邻铺。",
+      "description": "第二天起可到村庄与玛蒂尔达交谈，帮她把阿黛拉订的面包送到邻铺。",
       "complete_when": {
         "type": "delivered",
         "action": "deliver_bread",
@@ -684,5 +702,51 @@
       "mana_cost": 8,
       "power": 10
     }
-  ]
+  ],
+  "scenario": {
+    "prologue": [
+      {
+        "title": "雾退之前",
+        "text": "海岸村落离灯塔不远，晴天能从窗户看见塔上的灯。可潮湿的日子里，住在塔上的奥多有时整天也见不到一个沿路过来的人。\n\n你暂住在村外。清早的风把门缝里塞来的便条吹到了桌脚，署名是阿黛拉。她托人捎话，说手头有一只要送往灯塔的小包，等你进村时可以找她。雾还没退，村路上已经有人挑担走过。",
+        "narration_only": true
+      }
+    ],
+    "character_stats": [
+      {
+        "id": "health",
+        "label": "生命",
+        "min": 0,
+        "max": 100,
+        "default": 100
+      },
+      {
+        "id": "mana",
+        "label": "法力",
+        "min": 0,
+        "max": 50,
+        "default": 50
+      },
+      {
+        "id": "attack",
+        "label": "攻击",
+        "min": 0,
+        "max": 100,
+        "default": 5
+      },
+      {
+        "id": "defense",
+        "label": "防御",
+        "min": 0,
+        "max": 100,
+        "default": 5
+      },
+      {
+        "id": "magic_attack",
+        "label": "法术强度",
+        "min": 0,
+        "max": 100,
+        "default": 8
+      }
+    ]
+  }
 }

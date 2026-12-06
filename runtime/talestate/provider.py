@@ -13,6 +13,10 @@ class ModelError(ValueError):
     pass
 
 
+class ModelUnavailable(ModelError):
+    """The service could not process the request."""
+
+
 class Provider:
     def __init__(self, base_url="", api_key="", model="", timeout=40, diagnostics_dir=None):
         self.base_url = base_url.rstrip("/")
@@ -49,13 +53,14 @@ class Provider:
                 return self._request(body, context)
             except ModelError as error:
                 metrics["failures"] += 1
-                if attempt or getattr(error, "reason", "") not in ("length", "empty_content"):
+                if attempt or getattr(error, "reason", "") not in ("length", "empty_content", "invalid_content"):
                     raise
                 if error.reason == "length":
                     body["max_tokens"] = 8192
                 else:
                     body["messages"] = messages + [{"role": "user", "content":
-                        'Return one complete JSON object matching the requested example. Do not return whitespace or Markdown.'}]
+                        'Regenerate one complete, valid JSON object. Check commas and escape quotes in string values. '
+                        'Return JSON without Markdown.'}]
             finally:
                 metrics["seconds"] += monotonic() - started
 
@@ -83,9 +88,10 @@ class Provider:
             with urlopen(request, timeout=self.timeout) as response:
                 raw = response.read().decode("utf-8")
         except HTTPError as error:
-            raise ModelError(f"模型服务返回 HTTP {error.code}，请检查地址、Key 和模型名。") from None
+            failure = ModelUnavailable if error.code == 429 or error.code >= 500 else ModelError
+            raise failure(f"模型服务返回 HTTP {error.code}，请检查地址、Key 和模型名。") from None
         except (URLError, TimeoutError, OSError):
-            raise ModelError("模型连接失败或超时，请检查设置。") from None
+            raise ModelUnavailable("模型连接失败或超时，请检查设置。") from None
         except UnicodeError:
             raise ModelError("模型服务响应不是 UTF-8 文本。") from None
         try:

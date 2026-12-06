@@ -4,14 +4,14 @@ from copy import deepcopy
 from .exchange import reserved_items
 from .provider import ModelError
 from .memory import select_notes
-from .story import create_delivery_item, create_errand, schedule_visit
+from .story import create_delivery_item, create_errand, ready_visits, schedule_visit
 
 TOPICS = {"daily": "收工后的闲谈", "supplies": "生意和日常物资", "help": "互相照应",
           "tomorrow": "明天的安排", "news": "近日见闻"}
 
 
 def _errand(engine, memory, giver, request, day, events):
-    if not request:
+    if not request or not engine.world.get("scenario", {}).get("dynamic_errands", True):
         return
     if not isinstance(request, dict):
         raise ModelError("夜间新委托必须是对象或null。")
@@ -35,15 +35,18 @@ def _errand(engine, memory, giver, request, day, events):
                   expires_day=day + 3 if letter is not None else None)
 
 
-def evolve_day(request_reply, engine, memory, day, overnight_minutes=720):
+def evolve_day(request_reply, engine, memory, day, elapsed_minutes=720, period="morning", outcomes=()):
     """A meeting is real; sharing a statement never proves its contents true."""
-    if engine.state.get("social_days", {}).get(str(day), {}).get("status") == "completed":
+    cycle = str(day) if period == "morning" else f"{day}.{period}"
+    if engine.state.get("social_days", {}).get(cycle, {}).get("status") == "completed":
         return []
     groups = {}
     active_locations = set()
     start = engine.world.get("clock", {}).get("start_minute", 480)
     for key, record in memory.records.items():
-        location = engine.state["entities"][key]["location"]
+        location = engine.entity_location(key)
+        if location is None:
+            continue
         groups.setdefault(location, []).append(key)
         if (record.get("daily_state", {}).get("day") == day or
                 any(row.get("day") == day for row in record.get("notes", [])) or
@@ -59,23 +62,24 @@ def evolve_day(request_reply, engine, memory, day, overnight_minutes=720):
                            "activity": record.get("daily_state", {}).get("activity", "")[:400],
                            "experiences": select_notes([note for note in record.get("notes", []) if note.get("day") == day], limit=4),
                            "plans": memory.context(key)["plans"][:4]})
-    opportunities = {row["id"]: row for row in engine.world.get("night_opportunities", [])
-                     if row["id"] not in engine.state.get("visits", {})
-                     and all(engine.condition(rule) for rule in row.get("preconditions", []))
-                     and engine.map.minutes(engine.map.distance(engine.state["entities"][row["npc"]]["location"],
-                                                                 row["location"])) <= overnight_minutes
-                     and not any(visit["npc"] == row["npc"] and visit["status"] in ("open", "attended")
-                                 for visit in engine.state.get("visits", {}).values())}
+    opportunities = {key: row for key, row in ready_visits(engine, period, elapsed_minutes).items()
+                     if not row.get("scheduled")}
     result = request_reply(
-        '你是中世纪小镇的日常生活统筹。返回JSON示例：'
+        '你是这个世界的日常生活统筹。返回JSON示例：'
         '{"meetings":[{"participants":["baker","villager"],"topic":"supplies"}]}。'
         '根据各人当前动作选择零到两次自然的日常见面，可以闲聊、互相照应、商量明天。'
         '每次恰好两名在同一地点的人，每人每晚最多参加一次；没有合理缘由就返回空meetings。'
         'topic只能为daily/supplies/help/tomorrow/news，不得把私密事实编码进话题。'
         'experiences是你统筹时可读的个人经历，不代表其他人物已经知道；具体透露哪些事实由本人独立决定。'
-        '从opportunities中最多选择一个可发生的次日约见，输出visit为该ID或null。不要编造新地点。'
+        '从opportunities中最多选择一个适合新时段的可选约见，输出visit为该ID或null。不要编造新地点。'
         '不必每天制造任务，不发奖励。具体交流由参与者自己决定。',
-        {"phase": "night_director", "day": day, "people": people,
+        {"phase": "night_director" if period == "morning" else "period_director", "day": day, "period": period,
+         "settlement": outcomes,
+         "settled_plans": [{"npc": key, "plans": [plan["text"] for plan in record["plans"]
+                                               if plan.get("completed_day") == day]}
+                           for key, record in memory.records.items()
+                           if any(plan.get("completed_day") == day for plan in record.get("plans", []))],
+         "people": people,
          "opportunities": [{k: row[k] for k in ("id", "npc", "location", "title")} for row in opportunities.values()]})
     meetings = result.get("meetings")
     if not isinstance(meetings, list) or len(meetings) > 2:
@@ -95,8 +99,8 @@ def evolve_day(request_reply, engine, memory, day, overnight_minutes=720):
                 any(not isinstance(key, str) or key not in {row["id"] for row in people} for key in actors) or
                 len(set(actors)) != 2 or used.intersection(actors) or not isinstance(topic, str) or not topic.strip()):
             raise ModelError("夜间见面的人物或话题无效。")
-        location = candidate.state["entities"][actors[0]]["location"]
-        if candidate.state["entities"][actors[1]]["location"] != location:
+        location = candidate.entity_location(actors[0])
+        if location is None or candidate.entity_location(actors[1]) != location:
             raise ModelError("夜间见面的人物不在同一地点。")
         used.update(actors)
         shared, replies = {}, {}
@@ -150,7 +154,7 @@ def evolve_day(request_reply, engine, memory, day, overnight_minutes=720):
             candidate.state["events"].extend(additions)
             records.observe(candidate, additions, "")
     if visit is not None:
-        public_events.extend(schedule_visit(candidate, opportunities[visit], day + 1))
-    candidate.state.setdefault("social_days", {})[str(day)] = {"status": "completed"}
+        public_events.extend(schedule_visit(candidate, opportunities[visit], candidate.clock()["day"]))
+    candidate.state.setdefault("social_days", {})[cycle] = {"status": "completed"}
     engine.state, memory.records = candidate.state, records.records
     return public_events

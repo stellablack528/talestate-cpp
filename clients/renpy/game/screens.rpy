@@ -230,7 +230,10 @@ screen tale_play(v, history_scroll):
             add Solid("#a68c5144") ysize 1
             text v["location"]["name"] size 21 substitute False
             if v["clock"]["curfew"] and not v["clock"]["at_home"]:
-                text ("归途约 " + str(v["clock"]["return_minutes"]) + " 分钟") style "small_note"
+                if v["clock"]["return_minutes"] is None:
+                    text "暂无开放的归途" style "small_note"
+                else:
+                    text ("归途约 " + str(v["clock"]["return_minutes"]) + " 分钟") style "small_note"
             null height 2
             vbox:
                 spacing 16
@@ -252,6 +255,11 @@ screen tale_play(v, history_scroll):
                     textbutton "交易" text_size 19 padding (12,12) action Show("tale_shop", npc_id=npc_id) sensitive not tale.busy
                 if tale.session.engine.entities[npc_id].get("lessons"):
                     textbutton "学习" text_size 19 padding (10,12) action Show("tale_lessons", npc_id=npc_id) sensitive not tale.busy
+        for npc_id, reason in v["locked_npcs"].items():
+            vbox:
+                spacing 3
+                textbutton tale.session.engine.name(npc_id) text_size 22 sensitive False
+                text reason size 16 color "#e4b38b" xmaximum 330 substitute False
 
     if v["enemies"]:
         hbox:
@@ -327,7 +335,11 @@ screen tale_play(v, history_scroll):
                     for action in v["actions"]:
                         if (action["intent"] in ("sleep", "wait", "wait_period")
                                 or (v["combat"] and action["id"].startswith("combat.") and not action["id"].startswith(("combat.cast.", "combat.use.")))):
-                            textbutton action["name"] text_size 17 padding (13,9) action Function(tale_action, action["id"]) sensitive not tale.busy
+                            vbox:
+                                spacing 0
+                                textbutton action["name"] text_size 17 padding (13,9) action Function(tale_action, action["id"]) sensitive (not tale.busy and not action["locked_reason"])
+                                if action["estimated_minutes"]:
+                                    text (str(action["estimated_minutes"]) + " 分钟 · " + action["arrival_label"]) size 14 color "#b9bda8" xalign 0.5 substitute False
                     if v["combat"]:
                         textbutton "法术" text_size 17 action Show("tale_magic")
                         textbutton "药水" text_size 17 action Show("tale_inventory", initial_category="misc")
@@ -681,6 +693,7 @@ screen tale_map():
                                 textbutton "路线一" text_size 16 selected route_index == 0 action SetScreenVariable("route_index", 0)
                                 textbutton "路线二" text_size 16 selected route_index == 1 action SetScreenVariable("route_index", 1)
                         text ("约 " + str(preview["minutes"]) + " 分钟 / " + str(len(preview["path"]) - 1) + " 段") size 19 color "#ddbe8d"
+                        text ("预计 " + preview["arrival_label"]) size 17 color "#b9bda8" substitute False
                         if has_transport:
                             text ("全程 " + str(preview["cost"]) + " " + currency + "，本段 " + str(preview["first_cost"]) + " " + currency) size 17 color "#ddbe8d" substitute False
                         text (" / ".join(map_labels[step] for step in preview["path"][1:])) size 16 color "#b9bda8" xmaximum 265 substitute False
@@ -688,7 +701,8 @@ screen tale_map():
                             text ("全程还差 " + str(preview["shortfall"]) + " " + currency + "。") size 17 color "#e4b38b" substitute False
                         textbutton ("先去" + map_labels[preview["path"][1]]) text_size 19 action [SetField(tale, "map_plan", preview["path"][1:]), Function(tale_action, preview["first_action"]), Hide("tale_map")] sensitive (not tale.busy and bool(preview["first_action"]) and not preview["shortfall"])
                     elif travel:
-                        text (str(travel["distance_km"]) + " 公里 / " + str(travel["duration_minutes"]) + " 分钟") size 20
+                        text (str(travel["distance_km"]) + " 公里 / " + str(travel["estimated_minutes"]) + " 分钟") size 20
+                        text ("预计 " + travel["arrival_label"]) size 17 color "#b9bda8" substitute False
                         textbutton "前往这里" action [Function(tale_action, travel["id"]), Hide("tale_map")] sensitive not tale.busy
                     elif v["combat"]:
                         text "战斗中无法移动。" size 19 color "#b9bda8"
@@ -742,16 +756,17 @@ screen tale_sleep():
     add Solid("#080b0bf2") at tale_sleep_shade
     add Solid("#f0b86a32") at tale_dawn_light
     vbox:
+        $ period = tale.sleep_job.local_rest.period if tale.sleep_job else "morning"
+        $ transition_title = {"morning": "一夜好眠", "afternoon": "转眼已是午后", "night": "天色渐暗"}[period]
+        $ skip_title = {"morning": "快进到早晨", "afternoon": "快进到午后", "night": "快进到夜晚"}[period]
         xalign 0.5 yalign 0.5 spacing 24
-        text "一夜好眠" size 40 color "#e7d7af" xalign 0.5
+        text transition_title size 40 color "#e7d7af" xalign 0.5
         if tale.sleep_job and not tale.sleep_job.result.done():
-            text ("正在等待夜间见闻……" if tale.sleep_waiting else "你可以等夜间见闻，或快进到早晨。") size 23 color "#e1dac5" xalign 0.5
-        else:
-            text "天边渐渐亮了。" size 23 color "#e1dac5" xalign 0.5
+            text ("正在等待见闻……" if tale.sleep_waiting else "你可以等一会儿，也可以直接继续。") size 23 color "#e1dac5" xalign 0.5
         hbox:
             xalign 0.5 spacing 16
             textbutton "等待" action SetField(tale, "sleep_waiting", True) sensitive not tale.sleep_waiting
-            textbutton "快进到早晨" action Function(tale.fast_forward_sleep)
+            textbutton skip_title action Function(tale.fast_forward_sleep)
 
 screen tale_inventory(initial_category="quest"):
     modal True

@@ -3,9 +3,9 @@
 import hashlib
 import json
 from unicodedata import name as unicode_name
-from .travel import TravelMap
 from .story import alternatives, valid_match
 from .quest_feedback import REACTIONS, timing_issues
+from .room_config import multiplayer_issues
 from pathlib import Path
 
 
@@ -20,6 +20,7 @@ def validate_world(world):
         return errors
     if not world.get("world_id") or not isinstance(world.get("revision"), int):
         error("/world_id", "世界需要稳定 ID 和整数 revision")
+    errors.extend(multiplayer_issues(world))
     tables = {}
     for section in ("locations", "entities", "items", "actions", "quests", "spells"):
         rows = world.get(section, [])
@@ -46,6 +47,11 @@ def validate_world(world):
     for entity in tables["entities"].values():
         if entity.get("location") not in tables["locations"]:
             error("/entities/" + entity["id"], "实体所在地点不存在")
+        topics = entity.get("trusted_topics", [])
+        if not isinstance(topics, list) or (topics and entity.get("kind") != "npc"):
+            error("/entities/" + entity["id"] + "/trusted_topics", "只有 NPC 可以设置私下分享的话题列表")
+        elif topics:
+            validate_trusted_topics(entity["id"], topics, tables, error)
         if "quest_reaction" in entity and (
             entity.get("kind") != "npc" or entity["quest_reaction"] not in tuple(REACTIONS)
         ):
@@ -127,6 +133,8 @@ def validate_world(world):
         for match in rules:
             if valid_match(match) and match.get("action") and match["action"] not in tables["actions"]:
                 error("/quests/" + quest["id"], "任务引用的动作不存在")
+            if valid_match(match) and match["type"] == "trusted_information_shared":
+                validate_topic_reference(match, tables, path, error)
         for effect in quest.get("rewards", []):
             _check_operation(effect, tables, "/quests/" + quest["id"], error)
             if effect.get("op") == "issue_item":
@@ -134,7 +142,6 @@ def validate_world(world):
     map_data = world.get("map")
     if map_data:
         validate_transport(map_data, tables, error)
-        route_errors = len(errors)
         size = map_data.get("size_km", {})
         if any(not isinstance(size.get(key), (int, float)) or size[key] <= 0 for key in ("width", "height")):
             error("/map/size_km", "地图宽高需要正数公里")
@@ -145,20 +152,19 @@ def validate_world(world):
             route_path = f"/map/routes/{index}"
             for rule in route.get("conditions", []):
                 _check_operation(rule, tables, route_path + "/conditions", error, condition=True)
-            if route.get("from") not in tables["locations"] or route.get("to") not in tables["locations"]:
-                error(route_path, "道路端点必须是已有地点")
-            else:
+            valid_endpoints = True
+            for endpoint in ("from", "to"):
+                value = route.get(endpoint)
+                if not isinstance(value, str) or value not in tables["locations"]:
+                    valid_endpoints = False
+                    error(route_path + "/" + endpoint, "道路端点必须是已有地点")
+            if valid_endpoints:
                 edge = frozenset((route["from"], route["to"]))
                 if len(edge) != 2 or edge in edges:
                     error(route_path, "道路已经双向通行，请移除重复道路或连接自身的道路")
                 edges.add(edge)
-            if not isinstance(route.get("distance_km"), (int, float)) or route["distance_km"] <= 0:
-                error("/map/routes", "道路距离需要正数公里")
-        if len(errors) == route_errors:
-            travel = TravelMap(map_data)
-            start = next(iter(tables["locations"]), None)
-            if any(travel.distance(start, key) == float("inf") for key in tables["locations"]):
-                error("/map/routes", "地点之间需要有连通的道路")
+            if type(route.get("distance_km")) not in (int, float) or route["distance_km"] <= 0:
+                error(route_path + "/distance_km", "道路距离需要正数公里")
     if not isinstance(scenario, dict):
         error("/scenario", "剧本配置需要对象")
     elif scenario.get("begin_action") and scenario["begin_action"] not in tables["actions"]:
@@ -201,6 +207,9 @@ def validate_world(world):
             error("/clock/home", "昼夜机制需要地图和有效的家地点")
         if not (0 <= clock.get("start_minute", 480) < clock.get("night_minute", 1200) < 1440):
             error("/clock", "开始时间与入夜时间需要是当天依次递增的分钟数")
+        if "afternoon_minute" in clock and (type(clock["afternoon_minute"]) is not int or not
+                clock.get("start_minute", 480) < clock["afternoon_minute"] < clock.get("night_minute", 1200)):
+            error("/clock/afternoon_minute", "午后时刻必须在开场与入夜之间")
     visit_ids = set()
     for row in world.get("night_opportunities", []):
         key = row.get("id")
@@ -209,6 +218,15 @@ def validate_world(world):
                 or not row.get("title") or type(row.get("minutes")) is not int or row["minutes"] <= 0):
             error("/night_opportunities", "约见需要唯一 ID、有效人物、地点和时长")
         visit_ids.add(key)
+        if row.get("period", "morning") not in ("morning", "afternoon") or type(row.get("scheduled", False)) is not bool:
+            error("/night_opportunities", "约见时段须为 morning 或 afternoon，scheduled 须为布尔值")
+        if "on_missed" in row:
+            plan = row["on_missed"]
+            if (not isinstance(plan, dict) or not isinstance(plan.get("location"), str)
+                    or plan["location"] not in tables["locations"] or plan["location"] == row.get("location")
+                    or type(plan.get("minutes")) is not int or plan["minutes"] <= 0
+                    or not isinstance(plan.get("activity"), str) or not plan["activity"].strip()):
+                error(f"/night_opportunities/{key}/on_missed", "失约后的行程需要另一个已有地点、正整数停留分钟数和当前活动")
         for rule in row.get("preconditions", []):
             _check_operation(rule, tables, "/night_opportunities", error, condition=True)
     for spell in tables["spells"].values():
@@ -229,6 +247,32 @@ def validate_world(world):
         if type(row.get("reward_coins", 0)) is not int or row.get("reward_coins", 0) < 0:
             error("/encounters", "怪物金币奖励需为非负整数")
     return errors
+
+
+def validate_topic_reference(match, tables, path, error):
+    npc = tables["entities"].get(match["npc"], {})
+    topics = npc.get("trusted_topics", [])
+    if not isinstance(topics, list) or not any(isinstance(row, dict) and row.get("id") == match["topic"] for row in topics):
+        error(path, "分享线索证据需要引用该 NPC 已定义的话题")
+
+
+def validate_trusted_topics(npc_id, topics, tables, error):
+    path = f"/entities/{npc_id}/trusted_topics"
+    seen = set()
+    for row in topics:
+        if (not isinstance(row, dict) or not all(isinstance(row.get(key), str) and row[key].strip()
+                                                for key in ("id", "title", "information"))
+                or row["id"] in seen or "." in row["id"]
+                or type(row.get("minimum_trust")) is not int or not 1 <= row["minimum_trust"] <= 100):
+            error(path, "话题需要唯一 ID、标题、线索及 1 到 100 之间的最低信任")
+            continue
+        seen.add(row["id"])
+        rules = row.get("preconditions", [])
+        if not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules):
+            error(path, "话题的前置条件须为条件列表")
+            continue
+        for rule in rules:
+            _check_operation(rule, tables, path, error, condition=True)
 
 
 def validate_npc_names(policy, entities, error):
@@ -282,25 +326,50 @@ def validate_character_stats(rows, professions, starting_attributes, error):
     by_id = {}
     for index, row in enumerate(rows):
         field = f"{path}/{index}"
-        if (not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]
-                or row["id"] in by_id or not isinstance(row.get("label"), str) or not row["label"].strip()
-                or not isinstance(row.get("description", ""), str)
-                or any(type(row.get(key)) is not int for key in ("min", "max", "default"))
-                or not 0 <= row["min"] <= row["default"] <= row["max"] <= 99999
-                or type(row.get("editable", False)) is not bool):
-            error(field, "属性需要唯一 ID、名称和有效的整数范围及默认值")
+        if not isinstance(row, dict):
+            error(field, "属性需要对象")
             continue
-        by_id[row["id"]] = row
-        if row["id"] in starting_attributes:
-            value = starting_attributes[row["id"]]
+        stat_id = row.get("id")
+        if not isinstance(stat_id, str) or not stat_id or stat_id in by_id:
+            error(field + "/id", "属性需要唯一 ID")
+            continue
+        by_id[stat_id] = row
+        if not isinstance(row.get("label"), str) or not row["label"].strip():
+            error(field + "/label", "属性需要名称")
+        if not isinstance(row.get("description", ""), str):
+            error(field + "/description", "属性说明需要文本")
+        if type(row.get("editable", False)) is not bool:
+            error(field + "/editable", "属性可编辑标记需要布尔值")
+        invalid = [key for key in ("min", "max", "default")
+                   if type(row.get(key)) is not int or not 0 <= row[key] <= 99999]
+        for key in invalid:
+            error(f"{field}/{key}", "属性数值需要 0 到 99999 的整数")
+        if invalid:
+            continue
+        if row["min"] > row["max"]:
+            error(field, "属性最小值不能超过最大值")
+            continue
+        if not row["min"] <= row["default"] <= row["max"]:
+            error(field + "/default", "属性默认值需要在已声明的范围内")
+        if stat_id in starting_attributes:
+            value = starting_attributes[stat_id]
             if type(value) is not int or not row["min"] <= value <= row["max"]:
                 error(field, "世界包填写的初始值超出该属性范围")
     for profession, entry in professions.items():
         values = entry.get("stats", {})
-        if not isinstance(values, dict) or any(
-                key not in by_id or type(value) is not int or not by_id[key]["min"] <= value <= by_id[key]["max"]
-                for key, value in values.items()):
-            error("/scenario/character_creation/professions/" + profession + "/stats", "职业建议值需要引用有效属性及范围")
+        field = "/scenario/character_creation/professions/" + profession + "/stats"
+        if not isinstance(values, dict):
+            error(field, "职业建议值需要对象")
+            continue
+        for key, value in values.items():
+            if key not in by_id:
+                error(field, "职业建议值需要引用有效属性")
+                continue
+            stat = by_id[key]
+            lower, upper = stat.get("min"), stat.get("max")
+            if type(lower) is int and type(upper) is int and lower <= upper:
+                if type(value) is not int or not lower <= value <= upper:
+                    error(field + "/" + key, "职业建议值需要在属性范围内")
 
 
 def validate_transport(data, tables, error):
@@ -372,8 +441,12 @@ def _check_operation(operation, tables, path, error, condition=False):
     if op not in allowed:
         error(path, "不支持的规则：" + str(op))
         return
-    if op == "evidence" and not valid_match(operation.get("match")):
-        error(path, "前置证据不完整")
+    if op == "evidence":
+        match = operation.get("match")
+        if not valid_match(match):
+            error(path, "前置证据不完整")
+        elif match["type"] == "trusted_information_shared":
+            validate_topic_reference(match, tables, path, error)
     if op == "item_unissued" and operation.get("item") not in tables["items"]:
         error(path, "签发前置条件须引用物品")
     if op == "profession" and (not isinstance(operation.get("value"), str) or operation["value"] not in tables["professions"]):
@@ -399,4 +472,21 @@ def load_world(path):
     errors = validate_world(world)
     if errors:
         raise ValueError("；".join(e["path"] + ": " + e["message"] for e in errors))
+    from .schedule import timing_diagnostics
+    root = path.parent.resolve()
+    schedules = {}
+    for entity in world["entities"]:
+        if entity["kind"] != "npc" or not entity.get("memory_file"):
+            continue
+        seed_path = (root / entity["memory_file"]).resolve()
+        if seed_path.is_relative_to(root) and seed_path.is_file():
+            seed = json.loads(seed_path.read_text(encoding="utf-8-sig"))
+            if isinstance(seed, dict) and "schedule" in seed:
+                schedules[entity["id"]] = seed["schedule"]
+    errors = [row for row in timing_diagnostics(world, schedules.items()) if row["severity"] == "ERROR"]
+    if errors:
+        raise ValueError("；".join(e["path"] + ": " + e["message"] for e in errors))
+    for entity in world["entities"]:
+        if entity["id"] in schedules:
+            entity.setdefault("schedule", schedules[entity["id"]])
     return world, path.parent

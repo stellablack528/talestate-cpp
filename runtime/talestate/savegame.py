@@ -8,6 +8,7 @@ from uuid import uuid4
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from .session import Session
+from .memory import write_json
 
 
 def list_saves(data_dir, world_id=None):
@@ -62,6 +63,42 @@ def import_save(archive_path, data_dir):
     # Update save identity after the import; each import is an independent playthrough.
     Session.open_save(destination, data_dir)
     return destination
+
+
+def save_multiplayer(room, directory):
+    """Store a room snapshot separately from the single-player save list."""
+    from .content import content_hash, load_world
+
+    folder = Path(directory).resolve()
+    source = room.world_dir.resolve()
+    world = folder / "world"
+    if folder.is_relative_to(source) or (folder / "save.json").exists():
+        raise ValueError("请为多人存档选择独立目录。")
+    if world.exists():
+        definition, _ = load_world(world)
+        if content_hash(definition) != content_hash(room.world):
+            raise ValueError("多人存档的世界版本已变化。")
+    else:
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder) as temporary:
+            stage = Path(temporary) / "world"
+            shutil.copytree(source, stage)
+            stage.rename(world)
+    path = folder / "room.json"
+    write_json(path, room.snapshot())
+    return path
+
+
+def open_multiplayer(directory):
+    from .room_session import ROOM_FORMAT, RoomSession
+
+    folder = Path(directory)
+    value = json.loads((folder / "room.json").read_text(encoding="utf-8"))
+    if value.get("format") != ROOM_FORMAT:
+        raise ValueError("不支持的多人存档格式。")
+    room = RoomSession(folder / "world")
+    room.restore_room(value)
+    return room
 
 
 def main():

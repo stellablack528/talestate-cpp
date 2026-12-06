@@ -35,7 +35,7 @@ class LifeModel:
         if phase == "night_participant":
             if context["npc_id"] == "merchant":
                 return {"activity": "收好货物，明天继续营业。", "share_facts": [],
-                        "request": {"item": "shop_cheese", "recipient": "baker", "title": "帮马丁把乳酪送给周穗"}}
+                        "request": {"item": "shop_cheese", "recipient": "baker", "title": "帮马丁把乳酪送给玛蒂尔达"}}
             return {"activity": "与马丁聊过之后，整理明天的面粉。", "share_facts": ["fact.0"]}
         if "actions" in context:
             return {"action_id": None, "npc_id": context["selected_npc"], "trade": deepcopy(self.trade)}
@@ -169,15 +169,15 @@ class DailyLife(unittest.TestCase):
                 game = Session(WORLD, root)
                 model = game.provider = ErrandModel()
                 game.perform("travel.village")
-                model.request = {"kind": "parcel", "name": "试吃饼干小包", "description": "周穗刚包好的两块试吃饼干。",
-                                 "recipient": "missing_npc", "title": "把试吃饼干捎给陈伯"}
+                model.request = {"kind": "parcel", "name": "试吃饼干小包", "description": "玛蒂尔达刚包好的两块试吃饼干。",
+                                 "recipient": "missing_npc", "title": "把试吃饼干捎给奥多"}
                 before = game.snapshot()
                 with self.assertRaises(ModelError):
                     game.take_turn("你能包点饼干吗？", "baker")
                 self.assertEqual(game.snapshot(), before)
                 model.request["recipient"] = "keeper"
                 model.accept = accept
-                game.take_turn("请包点试吃饼干，我送给陈伯。" if accept else "能给陈伯包点试吃饼干吗？", "baker")
+                game.take_turn("请包点试吃饼干，我送给奥多。" if accept else "能给奥多包点试吃饼干吗？", "baker")
                 quest_id, quest = next(iter(game.engine.state["generated_quests"].items()))
                 item = quest["complete_when"]["item"]
                 if not accept:
@@ -199,11 +199,11 @@ class DailyLife(unittest.TestCase):
                 model.trade = None
                 game.perform("travel.lighthouse")
                 model.action = quest_id + ".deliver"
-                game.take_turn("我把周穗包的试吃饼干交给你。", "keeper")
+                game.take_turn("我把玛蒂尔达包的试吃饼干交给你。", "keeper")
                 self.assertEqual(game.engine.state["owners"][item], "keeper")
                 self.assertEqual(game.engine.state["quests"][quest_id], "completed")
                 displayed = next(row for row in model.contexts[-1]["own_items"] if row["id"] == item)
-                self.assertEqual(displayed["author"], "周穗")
+                self.assertEqual(displayed["author"], "玛蒂尔达")
                 with self.assertRaises(ActionError):
                     game.perform(quest_id + ".deliver")
 
@@ -236,8 +236,8 @@ class DailyLife(unittest.TestCase):
             game.provider = model
             game.perform("travel.village")
             model.action = key + ".report"
-            model.quest = {"kind": "letter", "recipient": "villager", "title": "带口信给林岚",
-                           "name": "周穗的便条", "description": "路上有雾，晚点出门。"}
+            model.quest = {"kind": "letter", "recipient": "villager", "title": "带口信给阿黛拉",
+                           "name": "玛蒂尔达的便条", "description": "路上有雾，晚点出门。"}
             game.take_turn("我已经到灯塔看过了，路上有雾。", "baker")
             self.assertEqual(game.engine.state["quests"][key], "completed")
             followup = next(q for q in game.engine.state["generated_quests"].values() if q.get("follows") == key)
@@ -283,7 +283,7 @@ class DailyLife(unittest.TestCase):
             game.provider = model
             model.social = True
             game.memory.remember("merchant", {"facts": [{"who": "旅人", "what": "秘密暗号紫琥珀", "when": "第1天"}]}, "private.1", 1)
-            game.memory.remember("baker", {"facts": [{"who": "周穗", "what": "明天准备多烤燕麦面包", "when": "第1天"}]}, "private.2", 1)
+            game.memory.remember("baker", {"facts": [{"who": "玛蒂尔达", "what": "明天准备多烤燕麦面包", "when": "第1天"}]}, "private.2", 1)
             keeper = deepcopy(game.memory.records["keeper"])
             owners = deepcopy(game.engine.state["owners"])
             game.perform("wait_evening")

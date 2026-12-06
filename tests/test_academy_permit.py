@@ -32,7 +32,7 @@ class PermitModel:
         if context.get("phase") == "nightly":
             return {"facts": []}
         if context.get("phase") == "night_director":
-            return {"meetings": [], "visit": "tutor_morning_review"}
+            return {"meetings": [], "visit": None}
         self.role = context
         return {"text": "好。", "activity": "整理手边的册页。",
                 "decision_outcome": "accept" if self.accept else "reject"}

@@ -13,12 +13,14 @@ from talestate.narration import render_event
 from talestate.savegame import list_saves, export_save, import_save
 from talestate.memory import knowledge_text
 from talestate.session import SleepTurn
+from talestate.story import missed_plan_activity
 
 
 class Settings:
-    base_url = "https://api.deepseek.com/v1"
-    api_key = ""
-    model = "deepseek-flash"
+    def __init__(self):
+        self.base_url = os.environ.get("TALESTATE_API_BASE_URL", "https://api.deepseek.com/v1")
+        self.api_key = os.environ.get("TALESTATE_API_KEY", "")
+        self.model = os.environ.get("TALESTATE_MODEL", "deepseek-flash")
 
 
 @dataclass
@@ -27,6 +29,7 @@ class SleepJob:
     result: Future
     skip: threading.Event
     dawn_at: float
+    deadline: float
 
 
 class Client:
@@ -191,16 +194,18 @@ class Client:
                 or layout["modes"].get(mode, {}).get("vehicle") and layout["vehicle_location"] != start):
             return []
         planned = self.map_plan if mode == self.map_transport_mode else []
-        return self.session.engine.map.itineraries(
+        engine = self.session.engine
+        itineraries = engine.map.itineraries(
             start, destination, mode, layout["routes"], view["actions"],
             view["player"]["attributes"].get("coins", 0), planned,
         )
+        return [{**row, "arrival_label": engine.arrival_label(row["minutes"])} for row in itineraries]
 
     def perform(self, action=None, npc=None):
         if self.busy:
             return
-        if action == "sleep":
-            self._begin_sleep()
+        if action in ("sleep", "wait_next_period", "wait_evening"):
+            self._begin_sleep(action)
             return
         self._background(lambda: self.session.perform(action, npc_id=npc,
                          player_input="交谈" if npc else ""))
@@ -209,15 +214,16 @@ class Client:
     def sleeping(self):
         return self.sleep_job is not None
 
-    def _begin_sleep(self):
+    def _begin_sleep(self, action="sleep"):
         session = self.session
         try:
-            rest = session.prepare_sleep()
+            rest = session.prepare_time_jump(action)
         except (ValueError, OSError) as error:
             self.status = self.error = str(error)
             return
 
-        job = SleepJob(rest, Future(), threading.Event(), monotonic() + 1.6)
+        now = monotonic()
+        job = SleepJob(rest, Future(), threading.Event(), now + 1.6, now + 12)
         self.sleep_job = job
         self.sleep_waiting = False
         self.busy = True
@@ -331,7 +337,10 @@ class Client:
         return self.memory(npc_id).get("expression", "neutral")
 
     def npc_activity(self, npc_id):
-        return self.memory(npc_id).get("daily_state", {}).get("activity", "")
+        slot = self.session.engine.npc_slot(npc_id)
+        return (missed_plan_activity(self.session.engine, npc_id)
+                or (slot or {}).get("activity")
+                or self.memory(npc_id).get("daily_state", {}).get("activity", ""))
 
     def _background(self, operation):
         self.busy = True
@@ -343,7 +352,12 @@ class Client:
                 lines = operation()
                 self.pending = (True, lines)
             except Exception as error:
-                self.pending = (False, str(error))
+                rejection = getattr(error, "rejection", None)
+                if rejection:
+                    from talestate.narration import rejection_feedback
+                    self.pending = (False, rejection_feedback(rejection))
+                else:
+                    self.pending = (False, str(error))
 
         self.thread = threading.Thread(target=work, daemon=True)
         self.thread.start()
@@ -351,7 +365,8 @@ class Client:
     def poll(self):
         if self.sleep_job is not None:
             job = self.sleep_job
-            if job.result.done() and monotonic() >= job.dawn_at:
+            now = monotonic()
+            if now >= job.deadline or (job.result.done() and now >= job.dawn_at):
                 self._finish_sleep(job)
             return
         if self.pending is None:

@@ -26,7 +26,7 @@ def damage(attack, defense):
 
 def inventory(engine):
     quest_goods = quest_items(engine.quests.values())
-    use_actions = {action["item"] for action in engine.available_actions()
+    use_actions = {action["item"] for action in engine.available_actions(include_locked=False)
                    if action["intent"] == "use" and "item" in action}
     rows = []
     for key, owner in engine.state["owners"].items():
@@ -104,7 +104,7 @@ def execute(engine, action_id):
         key = fight["enemy"]
         enemy = next(row for row in engine.world["encounters"] if row["id"] == key)
         target = state["enemies"][key]
-        state["minute"] += 1
+        engine.spend_minutes(state, 1)
         fight["round"] += 1
         hero = stats(engine)
         if action_id == "combat.flee":

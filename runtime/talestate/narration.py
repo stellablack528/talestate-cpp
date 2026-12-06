@@ -1,5 +1,11 @@
 """Render facts from engine events. Models cannot supply authoritative prose."""
 
+from .quest_feedback import quest_rejection_hint
+
+
+def rejection_feedback(rejection):
+    return " ".join(filter(None, (rejection["reason"], quest_rejection_hint(rejection["code"]))))
+
 
 def render_event(engine, event):
     kind = event["type"]
@@ -27,6 +33,10 @@ def render_event(engine, event):
         return "已赴约：" + event["title"] + "。"
     if kind == "visit_missed":
         return "错过约见：" + event["title"] + "。"
+    if kind == "trusted_information_shared":
+        return f"{engine.name(event['npc'])}告诉你：{event['information']}"
+    if kind == "time_period_reached":
+        return "已经到了午后。" if event["period"] == "afternoon" else "夜幕已经降临。"
     if kind == "quest_expired":
         return "委托已撤回：" + engine.quests[event["quest"]]["title"] + "。"
     if kind == "item_created":
@@ -40,6 +50,10 @@ def render_event(engine, event):
         return f"你在{engine.name(event['location'])}使用了{engine.name(event['item'])}。可以回去汇报了。"
     if kind == "errand_reported":
         return f"向{engine.name(event['npc'])}汇报了道具的使用结果。"
+    if kind == "delivery_reported":
+        return f"你向{engine.name(event['npc'])}口头回报了「{engine.quests[event['quest']]['title']}」。"
+    if kind == "delivery_confirmed":
+        return f"{engine.name(event['npc'])}收到了回执，确认「{engine.quests[event['quest']]['title']}」的交付。"
     if kind == "quest_failure_disclosed":
         return f"你向{engine.name(event['npc'])}说明了委托没能完成。"
     if kind == "entrusted_items_sold":
@@ -73,7 +87,8 @@ def render_event(engine, event):
     if kind == "slept":
         return f"在家睡了一觉，现在是第 {event['day']} 天 {event['wake_time']}。"
     if kind == "night_updates_skipped":
-        return "昨晚有些见闻没能整理，今天的旅程已开始。"
+        return ("有些见闻没能整理，旅程继续。" if event.get("period") == "afternoon"
+                else "昨晚有些见闻没能整理，今天的旅程已开始。")
     if kind == "attribute_changed":
         if event["attribute"] == "quest_trust" or event["attribute"] in engine.world.get("scenario", {}).get("hidden_attributes", []):
             return ""
@@ -125,7 +140,8 @@ def presentation(engine, events):
              "speaker": engine.name(event["npc"]) if event["type"] == "dialogue" else "旅途",
              "text": render_event(engine, event), "npc_id": event.get("npc") if event["type"] != "quest_feedback" else None,
              "expression": event.get("expression", "neutral"), "voice": event.get("voice")}
-            for event in events if event["type"] not in ("item_created", "survey_offered") and
+            for event in events if event["type"] not in ("item_created", "survey_offered", "npc_plan_changed", "scene_time_spent") and
+            (event.get("quest") is None or engine.quest_visible(event["quest"])) and
             not (event["type"] == "prologue_continued" and event.get("narration")) and
             not (event["type"] == "attribute_changed" and event["attribute"] == "quest_trust") and
             not (event["type"] == "attribute_changed" and event["attribute"] in engine.world.get("scenario", {}).get("hidden_attributes", [])) and

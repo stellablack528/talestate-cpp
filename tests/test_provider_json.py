@@ -40,8 +40,11 @@ class JSONFailures(unittest.TestCase):
                 self.assertEqual([r["max_tokens"] for r in requests], [4096, 8192])
                 replies.extend([response("   "), response('{"facts": []}')])
                 self.assertEqual(provider.json_reply("Return JSON", context), {"facts": []})
-                for payload, reason in [(response('{"facts": [}'), "invalid_content"),
-                                        ({"choices": []}, "invalid_schema"),
+                before = len(requests)
+                replies.extend([response('{"facts": [}'), response('{"facts": []}')])
+                self.assertEqual(provider.json_reply("Return JSON", context), {"facts": []})
+                self.assertEqual(len(requests) - before, 2)
+                for payload, reason in [({"choices": []}, "invalid_schema"),
                                         (response("not json"), "no_object")]:
                     replies.append(payload)
                     with self.assertRaises(ModelError) as caught:

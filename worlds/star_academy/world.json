@@ -1,7 +1,7 @@
 {
   "format": "world-definition/v1",
   "world_id": "star_academy",
-  "revision": 3,
+  "revision": 8,
   "title": "霍格沃兹：缺刻之夜",
   "description": "霍格沃兹的春季观象实习险些把学生召集到禁行时段。轮值学生要核对星塔铜环上的旧刻度，让下一次实习准时开始。",
   "clock": {
@@ -48,7 +48,7 @@
     {
       "id": "court",
       "name": "庭院课堂",
-      "description": "石廊环绕着露天观象课堂。讲桌上摊着新版刻度印本，艾琳正在登记误响的集合铃。",
+      "description": "石廊环绕着露天观象课堂。讲桌上摊着新版刻度印本，旁边是登记集合铃误响的簿册。",
       "position_km": [
         2,
         1
@@ -120,6 +120,14 @@
       "kind": "npc",
       "name": "导师艾琳",
       "quest_reaction": "strict",
+      "trusted_topics": [
+        {
+          "id": "copyist_marks",
+          "title": "问艾琳如何辨认旧抄本的暗记",
+          "information": "抄写员交接时会在页边画一个半月，给下一班留标记。看到半月先去看对页的日期，别把它当成铜环的刻度。",
+          "minimum_trust": 1
+        }
+      ],
       "location": "court",
       "profile": "艾琳是霍格沃兹的观象实习导师。她把学生安全与可复查的记录放在自己声望之前。昨晚采用的新版印本是她亲自签字核对的，她想查清误差并公开留档。缺少原簿或亲手拓印时，她拒绝签结论，也不批准学生在禁行后上塔。 她可以为有合理课业需要、同意在档案室现场誊抄的学生签发具名纸质许可。 初次请学生帮忙查集合铃时，告诉对方两条路任选。想今天查，就先向我拿纸质许可，再去档案室交给奥斯温，在那里抄旧簿。愿意等到明天，就先在庭院问诺拉愿不愿带拓印来，约好后次日上午到庭院找我。没有约好，可以改去查旧簿。先把第一步说明白，等查到证据再谈错在哪里。",
       "attributes": {},
@@ -434,7 +442,11 @@
       "initial_status": "active",
       "giver": "tutor",
       "deadline_minutes": 2160,
-      "quality_when": {"type": "appointment_attended", "npc": "tutor", "visit": "tutor_morning_review"},
+      "quality_when": {
+        "type": "appointment_attended",
+        "npc": "tutor",
+        "visit": "tutor_morning_review"
+      },
       "description": "先去庭院课堂。下面两条路任选一条。\n想今天查：找艾琳拿纸质许可，再去档案室把许可交给奥斯温，在那里抄旧簿。\n愿意等到明天：问诺拉愿不愿带拓印来。约好后，次日上午到庭院找艾琳。如果没约上或错过了，可以改查旧簿。",
       "complete_when": [
         {
@@ -494,6 +506,7 @@
   "night_opportunities": [
     {
       "id": "tutor_morning_review",
+      "scheduled": true,
       "npc": "tutor",
       "location": "court",
       "title": "艾琳的课前复核：核对诺拉的拓印",
@@ -517,7 +530,12 @@
           "location": "court"
         }
       ],
-      "minutes": 120
+      "minutes": 120,
+      "on_missed": {
+        "location": "archive",
+        "minutes": 180,
+        "activity": "在档案室翻查旧观象课的登记簿，准备把今天用过的刻度印本补录入档。"
+      }
     },
     {
       "id": "archivist_morning_demo",
@@ -533,5 +551,37 @@
       ],
       "minutes": 90
     }
-  ]
+  ],
+  "scenario": {
+    "prologue": [
+      {
+        "title": "晨钟少了一拍",
+        "text": "开学第一天，宿舍的窗上结着薄雾。还没认熟路的新生要先去庭院集合，导师艾琳会在那里交代这一学期的事。\n\n分到宿舍的集合通知原本都一样。你这张的底端多了一行手写的小字：星塔报时有一刻对不上。纸上没有署名。楼下开始搬椅子，庭院里的晨课还没开始。",
+        "narration_only": true
+      }
+    ],
+    "character_stats": [
+      {
+        "id": "health",
+        "label": "生命",
+        "min": 0,
+        "max": 100,
+        "default": 100
+      },
+      {
+        "id": "mana",
+        "label": "法力",
+        "min": 0,
+        "max": 50,
+        "default": 50
+      },
+      {
+        "id": "magic_attack",
+        "label": "法术强度",
+        "min": 0,
+        "max": 100,
+        "default": 8
+      }
+    ]
+  }
 }

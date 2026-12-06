@@ -4,9 +4,9 @@
 
 当前世界仍为 `lighthouse`，地点为 `home/village/lighthouse`；下文最初 `harbor` 是旧 revision 的历史交接，不用于当前三地点。素材端现负责根模板媒体清单，不修改玩法或现有存档。
 
-已双向确认新增 `baker`（周穗），portrait base=`baker`、清单 `baker.neutral/baker.happy`：约50岁女性，深棕夹灰盘发、暖赭工作上衣、米白围裙、空手，全身透明，两表情保持同脸同衣构图。林岚 `villager.neutral/happy` 约40岁、黑发低髻、蓝绿实用外套与米色围裙，空手。场景 `village` 有杂货铺及石炉面包铺，不加人物、UI或任务状态。
+已双向确认新增 `baker`（玛蒂尔达），portrait base=`baker`、清单 `baker.neutral/baker.happy`：约50岁女性，深棕夹灰盘发、暖赭工作上衣、米白围裙、空手，全身透明，两表情保持同脸同衣构图。阿黛拉 `villager.neutral/happy` 约40岁、黑发低髻、蓝绿实用外套与米色围裙，空手。场景 `village` 有杂货铺及石炉面包铺，不加人物、UI或任务状态。
 
-周穗继承父亲石炉，昨天与林岚约好次日取一只海盐面包。任务 `deliver_bread`：giver=`baker`、recipient=`villager`、item=`salt_bread`，次日起玩家可明确接取后送到邻铺。不在立绘中固定画面包、金币或已接受委托的状态。
+玛蒂尔达继承父亲石炉，昨天与阿黛拉约好次日取一只海盐面包。任务 `deliver_bread`：giver=`baker`、recipient=`villager`、item=`salt_bread`，次日起玩家可明确接取后送到邻铺。不在立绘中固定画面包、金币或已接受委托的状态。
 
 ## 首次送药样例交接记录
 
