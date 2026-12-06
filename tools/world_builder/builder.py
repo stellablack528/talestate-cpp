@@ -823,6 +823,7 @@ def _package_error(path, message):
 
 
 def _validate_package(directory):
+    directory = directory.resolve()
     try:
         definition = read_json(directory / "world.json")
     except (OSError, ValueError) as error:
