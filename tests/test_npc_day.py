@@ -32,14 +32,14 @@ class DayModel:
         if context.get("phase") == "nightly":
             if self.fail_night:
                 raise ModelError("模拟夜间服务失败")
-            return {"facts": [{"who": "玩家", "when": "第1天", "what": "表示愿意等林岚整理好货架再聊。", "source": "玩家自述"}]}
+            return {"facts": [{"who": "玩家", "when": "第1天", "what": "表示愿意等阿黛拉整理好货架再聊。", "source": "玩家自述"}]}
         if "actions" in context:
             return {"action_id": None, "npc_id": context["selected_npc"]}
         if context["player_input"] == "今天打算做什么？":
             return {"text": "我今天要整理货架，也还等着你帮忙送药。", "activity": "正在整理货架。", "memory_update": {
-                "facts": [{"who": "林岚", "when": "第1天", "what": "答应旅人今天整理货架。", "kind": "agreement"}], "plans": [
+                "facts": [{"who": "阿黛拉", "when": "第1天", "what": "答应旅人今天整理货架。", "kind": "agreement"}], "plans": [
                     {"id": "shelves", "text": "整理货架", "requires_player": False},
-                    {"id": "delivery", "text": "等玩家将药交给陈伯", "requires_player": True}]}}
+                    {"id": "delivery", "text": "等玩家将药交给奥多", "requires_player": True}]}}
         return {"text": "我记得上次的约定，会接着聊。", "activity": "正在照看店铺。"}
 
 
@@ -115,7 +115,7 @@ class NPCDay(unittest.TestCase):
             game.configure("https://api.deepseek.com/v1", "", "deepseek-flash")
             morning = game.perform("sleep")
             self.assertEqual((game.engine.clock()["day"], game.engine.clock()["label"]), (2, "08:00"))
-            reaction = next(line for line in morning if "林岚对逾期很不满" in line["text"])
+            reaction = next(line for line in morning if "阿黛拉对逾期很不满" in line["text"])
             self.assertNotIn("信任", reaction["text"])
             self.assertEqual(game.engine.state["owners"], owners)
             self.assertEqual(game.engine.state["quests"]["deliver_medicine"], "active")

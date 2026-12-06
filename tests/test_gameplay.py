@@ -92,7 +92,7 @@ class Gameplay(unittest.TestCase):
             game.perform("travel.lighthouse")
             before_delivery = game.snapshot()
             model.plan = {"action_id": "deliver_medicine", "npc_id": "keeper"}
-            game.take_turn("把林岚的药包交给陈伯")
+            game.take_turn("把阿黛拉的药包交给奥多")
             self.assertEqual(game.engine.state["owners"]["medicine"], "keeper")
             self.assertEqual(game.engine.state["entities"]["player"]["attributes"]["coins"], 5)
             self.assertEqual(game.engine.state["quests"]["deliver_medicine"], "completed")
@@ -158,10 +158,8 @@ class Gameplay(unittest.TestCase):
                 game = Session(WORLD, data)
                 game.perform("travel.village")
                 before = game.snapshot()
-                with self.assertRaises(ModelError):
-                    game.perform("accept_delivery")
                 game.configure(f"http://127.0.0.1:{server.server_port}/v1", "test-only", "test-model")
-                for status, message in [(503, "failure"), (200, "not-json"), (200, '{"text":""}')]:
+                for status, message in [(401, "failure"), (200, "not-json"), (200, '{"text":""}')]:
                     replies.append((status, message))
                     with self.assertRaises(ModelError):
                         game.perform("accept_delivery")

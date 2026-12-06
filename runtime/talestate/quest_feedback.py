@@ -38,21 +38,26 @@ def deadline_label(engine, quest):
     return f"第 {day + 1} 天 {minute // 60:02d}:{minute % 60:02d}"
 
 
-def adjust_trust(engine, state, npc, amount):
+def adjust_trust(engine, state, npc, amount, player_id=None):
     attributes = state["entities"][npc]["attributes"]
-    before = attributes.get("quest_trust", 0)
-    attributes["quest_trust"] = max(-100, min(100, before + amount))
-    return attributes["quest_trust"] - before
+    if player_id and player_id != engine.player and player_id in state.get("_peer_trust", {}):
+        target, field = state["_peer_trust"][player_id], npc
+    else:
+        target, field = attributes, "quest_trust"
+    before = target.get(field, 0)
+    target[field] = max(-100, min(100, before + amount))
+    return target[field] - before
 
 
-def feedback(engine, state, events, quest, npc, result):
+def feedback(engine, state, events, quest, npc, result, *, player_id=None):
     actor = engine.entities.get(npc)
     if not actor or actor["kind"] != "npc":
         return
     style = actor.get("quest_reaction", "balanced")
     requested = REACTIONS[style][result]
     engine._event(state, events, "quest_feedback", quest=quest["id"], npc=npc,
-                  result=result, style=style, trust_change=adjust_trust(engine, state, npc, requested))
+                  result=result, style=style, trust_change=adjust_trust(engine, state, npc, requested, player_id),
+                  **({"player_id": player_id} if player_id else {}))
 
 
 def mark_overdue(engine, state, events, quest, minute):
@@ -62,8 +67,21 @@ def mark_overdue(engine, state, events, quest, minute):
     late = state.setdefault("overdue_quests", {})
     if quest["id"] not in late:
         late[quest["id"]] = due
-        feedback(engine, state, events, quest, quest.get("giver"), "overdue")
+        player_id = None
+        if getattr(engine, "shared_phase", False):
+            player_id = next((event.get("player_id") for event in chain(reversed(events), reversed(state["events"]))
+                              if event["type"] == "quest_accepted" and event["quest"] == quest["id"]), None)
+        feedback(engine, state, events, quest, quest.get("giver"), "overdue", player_id=player_id)
     return True
+
+
+def quest_rejection_hint(code):
+    return {
+        "PRECONDITION_FAILED": "可以核对任务说明和随身物品，再决定怎么做。",
+        "OWNERSHIP_REQUIRED": "可以先确认物品目前由谁保管。",
+        "LOCATION_REQUIRED": "等对方在场时，可以再试一次。",
+        "NPC_WINDOW_CLOSED": "可以在下一次开放时再访。",
+    }.get(code, "")
 
 
 def settle_deadlines(engine):
@@ -81,7 +99,7 @@ def reward_feedback(engine, state, events, quest, proof):
     from .story import alternatives, matches
 
     quality = quest.get("quality_when")
-    if "deadline_minutes" not in quest and not quality:
+    if "deadline_minutes" not in quest and not quality and proof["type"] not in ("survey_reported", "errand_reported"):
         return
     late = mark_overdue(engine, state, events, quest, proof["minute"])
     early = quest.get("early_minutes")

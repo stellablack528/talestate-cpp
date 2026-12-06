@@ -36,10 +36,15 @@ def select_notes(notes, question="", limit=16):
 def witnessed_events(engine, npc_id, events, previous=()):
     """Project events into what one person actually saw; conversations are private."""
     result = []
-    location = engine.state["entities"][npc_id]["location"]
+    location = engine.entity_location(npc_id)
     proofs = {e["event_id"] for e in previous}
     for event in events:
         kind = event["type"]
+        if event.get("quest") is not None and not engine.quest_visible(event["quest"]):
+            continue
+        if (kind == "quest_feedback" and getattr(engine, "shared_phase", False)
+                and event.get("player_id") != engine.player):
+            continue
         visible = False
         if kind == "dialogue":
             visible = event["npc"] == npc_id
@@ -52,14 +57,20 @@ def witnessed_events(engine, npc_id, events, previous=()):
         elif kind == "quest_accepted":
             quest = engine.quests.get(event["quest"], {})
             visible = quest.get("giver") == npc_id and ("survey" in quest or any(
-                e["type"] == "delivered" and npc_id in (e["from"], e["to"]) for e in events))
+                (e["type"] == "delivered" and npc_id in (e["from"], e["to"]))
+                or (e["type"] == "clue_found" and e.get("npc") == npc_id
+                    and e.get("action") == event.get("action"))
+                for e in events))
         elif kind == "npc_encounter":
             visible = npc_id in event["participants"]
+        elif kind == "clue_found":
+            visible = event.get("npc") == npc_id
         elif kind == "spell_learned":
             visible = npc_id == event["teacher"]
         elif kind in ("appointment_attended", "visit_scheduled", "visit_missed", "npc_plan_changed", "npc_decided",
                      "quest_expired", "quest_feedback", "survey_offered", "survey_reported",
-                     "entrusted_items_sold", "errand_reported", "quest_failure_disclosed"):
+                     "entrusted_items_sold", "errand_reported", "quest_failure_disclosed", "trusted_information_shared",
+                     "delivery_reported", "delivery_confirmed"):
             visible = npc_id == event["npc"]
         elif kind == "item_created":
             visible = npc_id == event["entity"]
@@ -89,6 +100,20 @@ def write_json(path, value):
     pending.replace(path)
 
 
+def memory_index(records):
+    """Capture memory changes without copying dialogue or event bodies."""
+    index = {}
+    for npc, record in records.items():
+        index[npc] = {
+            "observations": {row["event_id"]: None for row in record.get("observations", [])},
+            "notes": {(row.get("who"), row.get("what", row.get("text"))): deepcopy(row)
+                      for row in record.get("notes", [])},
+            "plans": {row["id"]: deepcopy(row) for row in record.get("plans", [])},
+            "daily_state": {"activity": deepcopy(record["daily_state"])} if record.get("daily_state") else {},
+        }
+    return index
+
+
 class MemoryStore:
     def __init__(self, world, world_dir, session_dir):
         self.path = Path(session_dir) / "npcs"
@@ -115,7 +140,10 @@ class MemoryStore:
         for npc_id, memory in self.records.items():
             observed = witnessed_events(engine, npc_id, events, memory["observations"])
             rated_quests = {event["quest"] for event in observed if event["type"] == "quest_feedback"}
+            recorded_ids = {event["event_id"] for event in memory["observations"]}
             for event in observed:
+                if event["event_id"] in recorded_ids:
+                    continue
                 if event["type"] == "dialogue" and event["npc"] == npc_id:
                     memory["expression"] = event.get("expression", "neutral")
                 else:
@@ -176,7 +204,8 @@ class MemoryStore:
                 "daily_state": deepcopy(memory.get("daily_state", {})),
                 "shop_prices": deepcopy(memory.get("shop_prices", {})),
                 "recent_days": deepcopy(memory.get("daily_log", [])[-3:]),
-                "observations": memory["observations"][-12:]}
+                "observations": [event for event in memory["observations"]
+                                 if event["type"] not in ("delivery_reported", "delivery_confirmed")][-12:]}
 
     def remember(self, npc_id, update, event_id, day, minute=None):
         if not update:
@@ -204,6 +233,7 @@ class MemoryStore:
                 continue
             record["plans"].append({"id": key, "text": text, "status": "planned", "day": day,
                                     "due_day": proposed.get("due_day", day) if isinstance(proposed.get("due_day", day), int) else day,
+                                    **({"due_period": "afternoon"} if proposed.get("due_period") == "afternoon" else {}),
                                     "requires_player": bool(proposed.get("requires_player", False)),
                                     "source_event_id": event_id})
         activity = update.get("activity")

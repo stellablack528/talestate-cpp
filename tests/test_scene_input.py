@@ -50,7 +50,7 @@ class SceneInput(unittest.TestCase):
             self.assertEqual(game.dialogues, {})
 
             model.plan = {"mode": "talk", "npc_id": "keeper"}
-            game.take_turn("我问陈伯这条路通到哪")
+            game.take_turn("我问奥多这条路通到哪")
             model.reply = {"text": "我也不知道哪里卖那种地图。"}
             lines = game.take_turn("我去哪里可以得到一份前往王国的地图？", npc_id="keeper")
             self.assertEqual(lines[-1]["kind"], "dialogue")

@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from math import isfinite
+import unicodedata
 
 from .provider import ModelError
 from .quest_feedback import REACTIONS, adjust_trust, timing_issues
@@ -15,11 +16,70 @@ EVIDENCE_KEYS = {
     "clue_found": ("clue",),
     "appointment_attended": ("visit",),
     "npc_decided": ("npc", "decision"),
+    "trusted_information_shared": ("npc", "topic"),
 }
 
 
 def alternatives(rule):
     return rule if isinstance(rule, list) else [rule]
+
+
+def remote_delivery_rules(engine, quest):
+    giver = quest.get("giver")
+    rules = alternatives(quest["complete_when"])
+    if giver not in engine.entities or engine.entities[giver]["kind"] != "npc" or not rules:
+        return []
+    if all(rule["type"] == "delivered" and rule["from"] == engine.player and rule["to"] != giver
+           for rule in rules):
+        return rules
+    return []
+
+
+def delivery_report_progress(engine):
+    accepted, answered = set(), set()
+    for event in engine.state["events"]:
+        if event["type"] == "quest_accepted":
+            accepted.add(event["quest"])
+        elif event["type"] in ("delivery_reported", "delivery_confirmed", "quest_failure_disclosed"):
+            answered.add(event["quest"])
+        elif event["type"] == "quest_completed":
+            parent = receipt_parent(engine, engine.state, event["quest"])
+            if parent:
+                answered.add(parent["id"])
+    return accepted, answered
+
+
+def delivery_report_actions(engine, present):
+    accepted, answered = delivery_report_progress(engine)
+    for key, quest in engine.quests.items():
+        giver = quest.get("giver")
+        if (giver not in present or key in answered or key.startswith("receipt.")
+                or (key not in accepted and quest.get("initial_status", "active") != "active")
+                or engine.state["quests"][key] == "expired"):
+            continue
+        rules = remote_delivery_rules(engine, quest)
+        if rules:
+            yield {"id": "report_delivery." + key, "name": "向" + engine.name(giver) + "口头回报已送到：" + quest["title"],
+                   "intent": "report_delivery", "actor": engine.player, "target": giver, "ai_interaction": True,
+                   "description": "只转述玩家的说法。所托物件：" + "、".join(
+                       f"{engine.name(rule['item'])}（收件人：{engine.name(rule['to'])}）" for rule in rules),
+                   "duration_minutes": 5, "effects": [{"op": "report_delivery", "quest": key}]}
+
+
+def receipt_parent(engine, state, key):
+    if not key.startswith("receipt.") or key not in state.get("generated_quests", {}):
+        return None
+    parent = engine.quests.get(key.removeprefix("receipt."))
+    if parent and parent.get("return_receipt") and state["quests"].get(parent["id"]) == "completed":
+        return parent
+    return None
+
+
+def confirm_receipt(engine, state, events, key, proof):
+    parent = receipt_parent(engine, state, key)
+    if parent and proof["type"] == "delivered" and proof["to"] == parent["giver"]:
+        engine._event(state, events, "delivery_confirmed", quest=parent["id"], npc=parent["giver"],
+                      source="recipient_receipt", evidence_id=proof["event_id"])
 
 
 def quest_items(quests):
@@ -96,22 +156,21 @@ def schedule_visit(engine, opportunity, day):
         engine._effect(state, events, {"op": "move", "entity": npc, "location": location}, "night.visit")
     engine._event(state, events, "visit_scheduled", visit=key, npc=npc, location=location,
                   title=opportunity["title"], day=day)
-    engine._discover(state)
     for event in events:
         event["turn"] = state["turn"]
     state["events"].extend(events)
     return events
 
 
-def ready_visits(engine, minutes):
+def ready_visits(engine, period, minutes):
     visits = engine.state.get("visits", {})
     routes = engine.open_routes()
     return {row["id"]: row for row in engine.world.get("night_opportunities", [])
-            if row["id"] not in visits
+            if row.get("period", "morning") == period and row["id"] not in visits
             and not any(visit["npc"] == row["npc"] and (
                 visit["status"] in ("open", "attended") or visit.get("missed_plan")) for visit in visits.values())
             and all(engine.condition(rule) for rule in row.get("preconditions", []))
-            and engine.map.distance(engine.state["entities"][row["npc"]]["location"], row["location"], routes)
+            and engine.map.distance(engine.entity_location(row["npc"]), row["location"], routes)
                 <= minutes * engine.map.speed / 60}
 
 
@@ -199,12 +258,21 @@ def expire_visits(engine):
     return events
 
 
+def trusted_topics(engine, npc):
+    state = engine.state
+    shared = state.get("shared_trusted_topics", {})
+    trust = state["entities"][npc]["attributes"].get("quest_trust", 0)
+    return [row for row in engine.entities[npc].get("trusted_topics", [])
+            if f"{npc}.{row['id']}" not in shared and trust >= row["minimum_trust"]
+            and all(engine.condition(rule) for rule in row.get("preconditions", []))]
+
+
 def expire_errands(engine, day):
     state, events = engine.state, []
     for key, quest in state.get("generated_quests", {}).items():
         if state["quests"][key] == "available" and day >= quest.get("expires_day", float("inf")):
             state["quests"][key] = "expired"
-            engine._event(state, events, "quest_expired", quest=key, npc=quest["giver"])
+            engine._event(state, events, "quest_expired", quest=key, npc=quest["giver"], turn=state["turn"])
     state["events"].extend(events)
     return events
 
@@ -218,6 +286,24 @@ def create_delivery_item(engine, state, events, author, recipient, name, descrip
         "author": author, "recipient": recipient, "source_event_id": event["event_id"], "category": "quest"}
     state["owners"][key] = author
     return key
+
+
+def delivery_duplicate(engine, giver, request):
+    if not isinstance(request, dict) or request.get("kind") not in ("letter", "parcel"):
+        return False
+    name = request.get("name")
+    if not isinstance(name, str):
+        return False
+
+    def normalized(value):
+        return "".join(char for char in unicodedata.normalize("NFKC", value).casefold() if char.isalnum())
+
+    wanted = normalized(name)
+    return bool(wanted) and any(
+        quest.get("giver") == giver and engine.state["quests"][key] not in ("failed", "expired")
+        and any(rule["to"] == request.get("recipient") and normalized(engine.name(rule["item"])) == wanted
+                for rule in remote_delivery_rules(engine, quest))
+        for key, quest in engine.quests.items())
 
 
 def offer_dialogue_quest(engine, giver, request, options, accept, follows=None):
@@ -240,13 +326,13 @@ def offer_dialogue_quest(engine, giver, request, options, accept, follows=None):
     name = quest_text(request, "name", 36)
     description = quest_text(request, "description", 500)
     state = engine.state
-    if any(quest.get("recipient") == recipient and engine.name(quest["complete_when"]["item"]).casefold() == name.casefold()
-           for quest in pending_quests(engine, giver)):
-        raise ModelError("已有同名道具的未结委托，请接取或继续原委托。")
+    if delivery_duplicate(engine, giver, request):
+        raise ModelError("已有相同的送物委托，可以继续原来的对话。")
     events = []
     item = create_delivery_item(engine, state, events, giver, recipient, name, description, kind)
     key = "conversation." + item
-    create_errand(state, key, giver, recipient, engine.player, item, title, engine.clock()["day"])
+    create_errand(state, key, giver, recipient, engine.player, item, title, engine.clock()["day"],
+                  receipt=request.get("return_receipt") is True)
     instructions = f"把{name}交给{engine.name(recipient)}。"
     state["generated_quests"][key].update(timing, **errand_details(request, instructions))
     return finish_offer(engine, key, events, accept, follows)

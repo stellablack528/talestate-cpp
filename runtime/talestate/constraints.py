@@ -34,6 +34,21 @@ def blocked_scene_actions(engine, available):
     return blocked
 
 
+def action_rejection(engine, action_id, available):
+    hint = blocked_scene_actions(engine, available).get(action_id)
+    if hint:
+        return "PRECONDITION_FAILED", hint["hint"]
+    action = engine.actions.get(action_id)
+    if action and action["actor"] == engine.player and action_id not in engine.prologue_actions:
+        if reason := engine.action_lock(action):
+            return "NPC_WINDOW_CLOSED", reason
+        if any(not engine.condition(rule) for rule in action.get("preconditions", [])):
+            return "PRECONDITION_FAILED", "当前地点、物品归属或任务进度不满足行动条件。"
+    if action_id.startswith("travel."):
+        return "ROUTE_UNAVAILABLE", "当前没有能这样前往目的地的路线。请查看地图上的开放道路。"
+    return "ACTION_UNAVAILABLE", "当前没有这个玩家行动。"
+
+
 def condition_met(world, state, rule):
     op = rule["op"]
     if op == "at":

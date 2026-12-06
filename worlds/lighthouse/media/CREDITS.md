@@ -4,7 +4,7 @@
 
 当前正式版本为欧洲中世纪视觉重制 v2。manifest 中四个背景和三位人物的 neutral/happy 均指向 *-medieval-v2.png；旧 v1 图片仅保留历史版本，不再被当前清单引用。内置 GPT Image/imagegen 共三次调用生成四背景拼幅、三人中性透明拼幅及同图微笑编辑，再裁剪为十张最终图片。欧洲面貌、中世纪石木建筑、亚麻羊毛皮革服饰，移除现代针织帽和海员外套。名字、职业、性格和年龄层保持，未修改玩法。完整提示词见 MEDIEVAL-PROMPTS.json，尺寸与哈希见 MEDIEVAL-DELIVERY.json。所有运行图片在本目录内，音频保留。
 
-正式背景与人物 PNG 使用内置 GPT Image/imagegen 为本项目生成，采用统一海港写实绘本风。背景含 harbor、lighthouse、home、village；人物含 keeper、villager（林岚）、baker（周穗）的 neutral/happy 表情。home/village 及两位新人物采用合并出图后裁剪，减少模型调用。完整提示词与生成记录保存在项目 tools/art_work/（本机创作目录，不是运行依赖）。缺图时仍可使用 Ren'Py 界面代码占位。
+正式背景与人物 PNG 使用内置 GPT Image/imagegen 为本项目生成，采用统一海港写实绘本风。背景含 harbor、lighthouse、home、village；人物含 keeper、villager（阿黛拉）、baker（玛蒂尔达）的 neutral/happy 表情。home/village 及两位新人物采用合并出图后裁剪，减少模型调用。完整提示词与生成记录保存在项目 tools/art_work/（本机创作目录，不是运行依赖）。缺图时仍可使用 Ren'Py 界面代码占位。
 sea_evening.wav 为本项目用正弦合成的原创示范音频，无第三方录音。
 素材路径相对于世界目录，bgm、sfx 和 voice 分开管理。
 

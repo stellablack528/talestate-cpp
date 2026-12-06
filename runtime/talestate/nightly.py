@@ -35,14 +35,16 @@ def summarize_day(reply, memory, npc_id, day, dialogues, batch=0):
     memory.remember(npc_id, {"facts": facts[:8]}, f"summary.{day}.{batch}", day)
 
 
-def settle_npcs(engine, memory, previous_day):
+def settle_npcs(engine, memory, previous_day, afternoon=False):
     for npc_id, record in memory.records.items():
         daily = record.setdefault("daily_state", {})
-        if daily.get("last_settled_day", 0) >= previous_day:
+        if not afternoon and daily.get("last_settled_day", 0) >= previous_day:
             continue
         completed = []
         for plan in record.get("plans", []):
             if plan["status"] != "planned" or plan["requires_player"] or plan.get("due_day", plan["day"]) > previous_day:
+                continue
+            if afternoon and plan.get("due_period") != "afternoon":
                 continue
             plan.update({"status": "completed", "completed_day": previous_day, "result": plan["text"] + "（已完成）"})
             completed.append(plan)
@@ -53,6 +55,8 @@ def settle_npcs(engine, memory, previous_day):
                 "completed_plans": [p["id"] for p in completed],
                 "source_event_ids": [p["source_event_id"] for p in completed]})
             memory.remember(npc_id, {"facts": [{"who": engine.name(npc_id), "when": "第" + str(previous_day) + "天",
-                "what": summary, "source": "daily_progress"}]}, "night." + str(previous_day), previous_day)
+                "what": summary, "source": "daily_progress"}]}, f"plans.{previous_day}.{engine.clock()['period']}", previous_day)
         if daily or completed:
-            daily.update({"day": engine.clock()["day"], "last_settled_day": previous_day})
+            daily["day"] = engine.clock()["day"]
+            if not afternoon:
+                daily["last_settled_day"] = previous_day

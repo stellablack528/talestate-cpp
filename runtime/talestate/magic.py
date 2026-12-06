@@ -26,15 +26,14 @@ def lessons(engine, npc_id):
 
 
 def learn(engine, npc_id, spell_id):
-    if npc_id not in engine.present_npcs():
-        raise ActionError("请到老师面前学习法术。")
+    engine.require_npc(npc_id)
     lesson = next((row for row in lessons(engine, npc_id) if row["id"] == spell_id), None)
     if not lesson or lesson["learned"]:
         raise ActionError("这门法术不能重复学习，或老师尚未开设。")
     if engine.state["entities"][engine.player]["attributes"].get("coins", 0) < lesson["price"]:
         raise ActionError("学习费用不足。")
     state, events = deepcopy(engine.state), []
-    state["minute"] += 10
+    engine.spend_minutes(state, 10)
     if lesson["price"]:
         engine._effect(state, events, {"op": "add_attribute", "entity": engine.player,
                        "attribute": "coins", "amount": -lesson["price"]}, "learn." + spell_id)
@@ -80,7 +79,7 @@ def use_item(engine, item_id):
     if engine.state.get("combat"):
         return engine.execute("combat.use." + item_id)
     state, events = deepcopy(engine.state), []
-    state["minute"] += 1
+    engine.spend_minutes(state, 1)
     engine._effect(state, events, {"op": "consume", "entity": engine.player, "item": item_id}, "use." + item_id)
     engine._complete_quests(state, events)
     state["turn"] += 1

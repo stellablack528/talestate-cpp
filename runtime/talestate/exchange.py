@@ -32,8 +32,7 @@ def issued_quest_items(engine):
 
 
 def quote(engine, npc_id, proposal):
-    if npc_id not in engine.present_npcs():
-        raise ActionError("只能与在场的人交换物品。")
+    engine.require_npc(npc_id)
     if not isinstance(proposal, dict):
         raise ActionError("交换提案需要 give、receive 和 coins 对象。")
     give, receive, coins = proposal.get("give", []), proposal.get("receive", []), proposal.get("coins", 0)
@@ -78,11 +77,12 @@ def quote(engine, npc_id, proposal):
 def execute_exchange(engine, npc_id, proposal):
     offer = quote(engine, npc_id, proposal)
     state, events = deepcopy(engine.state), []
-    state["minute"] += engine.world.get("clock", {}).get("conversation_minutes", 5)
+    engine.spend_minutes(state, engine.world.get("clock", {}).get("conversation_minutes", 5))
     action = "exchange." + npc_id
     for keys, source, destination in ((offer["give"], engine.player, npc_id), (offer["receive"], npc_id, engine.player)):
         for key in keys:
-            engine._effect(state, events, {"op": "transfer", "item": key, "from": source, "to": destination}, action)
+            engine._effect(state, events, {"op": "transfer", "item": key, "from": source, "to": destination},
+                           action, interaction_state=engine.state)
     if offer["coins"]:
         for entity, amount in ((engine.player, -offer["coins"]), (npc_id, offer["coins"])):
             engine._effect(state, events, {"op": "add_attribute", "entity": entity,
@@ -91,7 +91,7 @@ def execute_exchange(engine, npc_id, proposal):
         sold = offer["entrusted"]
         proof = engine._event(state, events, "entrusted_items_sold", npc=npc_id, items=sold, action=action)
         record_entrusted_loss(engine, state, events, sold, proof)
-    engine._complete_quests(state, events)
+    engine._complete_quests(state, events, interaction_state=engine.state)
     state["turn"] += 1
     state["events"].extend(events)
     engine.state = state
